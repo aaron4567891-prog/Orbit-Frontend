@@ -5,6 +5,38 @@ import android.net.Uri
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 
+/**
+ * Holds game videos on both screens while a game list opens, so a clip never starts before the
+ * game artwork is showing. Everything runs on the UI thread, including the companion display.
+ */
+internal object GameVideoGate {
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val waiting = linkedSetOf<() -> Unit>()
+    private val timeout = Runnable { release() }
+    var held = false
+        private set
+
+    /** Holds videos until [release], or until [limitMs] passes so a clip is never lost. */
+    fun hold(limitMs: Long = 2000L) {
+        held = true
+        handler.removeCallbacks(timeout)
+        handler.postDelayed(timeout, limitMs)
+    }
+
+    fun release() {
+        handler.removeCallbacks(timeout)
+        if (!held) return
+        held = false
+        val ready = waiting.toList()
+        waiting.clear()
+        ready.forEach { it() }
+    }
+
+    fun whenReleased(action: () -> Unit) {
+        if (held) waiting += action else action()
+    }
+}
+
 /** Blend to the next clip on the bottom screen once its first frame is ready. */
 internal class LibraryVideoPreview(
     context: Context,
@@ -18,6 +50,13 @@ internal class LibraryVideoPreview(
     private var navigationPaused = false
     private var waitingToResume = false
     private var pendingClip: Pair<Uri, Long>? = null
+    private var gatedClip: Pair<Uri, Long>? = null
+    private val gateReleased: () -> Unit = {
+        gatedClip?.let { (uri, delay) ->
+            gatedClip = null
+            show(uri, delay)
+        }
+    }
     private val resumePreview = Runnable {
         waitingToResume = false
         if (!navigationPaused) {
@@ -43,6 +82,12 @@ internal class LibraryVideoPreview(
             stop()
             return
         }
+        if (GameVideoGate.held) {
+            gatedClip = uri to delay
+            GameVideoGate.whenReleased(gateReleased)
+            return
+        }
+        gatedClip = null
         if (navigationPaused || waitingToResume) {
             pendingClip = uri to delay
             return
@@ -117,6 +162,7 @@ internal class LibraryVideoPreview(
 
     fun fadeOut() {
         pendingClip = null
+        gatedClip = null
         removeCallbacks(resumePreview)
         val current = active
         val outgoing = current?.takeIf { it.hasVisibleFrame && (held?.hasVisibleFrame != true || it.alpha >= 0.5f) }
@@ -141,6 +187,7 @@ internal class LibraryVideoPreview(
 
     fun stop() {
         pendingClip = null
+        gatedClip = null
         removeCallbacks(resumePreview)
         waitingToResume = false
         val current = active

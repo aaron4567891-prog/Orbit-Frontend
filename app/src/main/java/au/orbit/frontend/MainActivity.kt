@@ -446,10 +446,10 @@ open class MainActivity : Activity() {
     private val pageTransitionKey="pageTransition"
     // Stored values stay stable for saved settings; the menu cycles them in [pageTransitionOrder].
     // Value 2 is the old "Slide up and down"; it now shows as Slide, with a Direction of From bottom.
-    private val pageTransitionLabels=listOf("Fade","Slide","Slide","Instant","Zoom","Scale","Flip","Dip")
-    private val pageTransitionOrder=listOf(0,1,4,5,6,7,3)
+    private val pageTransitionLabels=listOf("Fade","Slide","Slide","Instant","Zoom","Scale","Flip","Dip","RESET-style fade")
+    private val pageTransitionOrder=listOf(0,Transition.RESET_FADE,1,4,5,6,7,3)
     private val instantTransition=3
-    private object Transition { const val FADE=0; const val SLIDE_X=1; const val SLIDE_Y=2; const val ZOOM=4; const val SCALE=5; const val FLIP=6; const val DIP=7 }
+    private object Transition { const val FADE=0; const val SLIDE_X=1; const val SLIDE_Y=2; const val ZOOM=4; const val SCALE=5; const val FLIP=6; const val DIP=7; const val RESET_FADE=8 }
     private enum class SystemSwitchAnimation(val label: String, val transition: Int) {
         INSTANT("Instant", 3),
         FADE("Fade", Transition.FADE),
@@ -552,15 +552,23 @@ open class MainActivity : Activity() {
         incoming:View,opening:Boolean, systemSwitch: GameListSwitch? = null) {
         val animationView = libraryTransitionView(opening)
         val style = systemSwitch?.animation?.transition ?: pageTransition(animationView)
-        val params=outgoing.layoutParams
-        host.removeView(outgoing)
-        host.addView(outgoing,params)
+        val resetFade = style == Transition.RESET_FADE
+        // Fades show a cached image of the old page, starting once the new page is ready to draw.
+        val cachedFade = resetFade || style == Transition.FADE
+        // Raise the old page without detaching it: removing and re-adding it made it redraw blank
+        // for a frame, so the Systems page flashed as the game list opened.
+        if (outgoing.parent === host) outgoing.bringToFront()
+        else {
+            (outgoing.parent as? ViewGroup)?.removeView(outgoing)
+            host.addView(outgoing, FrameLayout.LayoutParams(-1, -1))
+        }
         // Bottom-grid pages share the host's background, so lend the old one to the outgoing page;
         // other layouts draw their own page background and keep it.
         val ownBackground=outgoing.background
         if(background!=null)outgoing.background=background
         outgoing.visibility=View.VISIBLE
         outgoing.alpha=1f
+        val outgoingLayer = outgoing.layerType
         val pages=listOf(outgoing,incoming)
         fun reset() { for(page in pages) {
             page.alpha=1f;page.translationX=0f;page.translationY=0f;page.scaleX=1f;page.scaleY=1f;page.rotationY=0f;page.rotationX=0f
@@ -586,6 +594,7 @@ open class MainActivity : Activity() {
         val zoomFrom=tile?.let { maxOf(it.width()/host.width,it.height()/host.height).coerceIn(0.05f,1f) }
             ?: if (systemSwitch != null) 0.88f else 0.3f
         when(style) {
+            Transition.FADE, Transition.RESET_FADE -> outgoing.setLayerType(View.LAYER_TYPE_HARDWARE, null)
             Transition.SLIDE_X,Transition.SLIDE_Y -> {
                 incoming.offset(distance*direction)
                 // Slide cached images of both pages instead of redrawing every tile each frame.
@@ -613,24 +622,28 @@ open class MainActivity : Activity() {
                 crossfadeEnd=null
                 outgoing.background=ownBackground
                 reset()
+                if (cachedFade) outgoing.setLayerType(outgoingLayer, null)
                 if(style==Transition.FLIP || style==Transition.SLIDE_X || style==Transition.SLIDE_Y)
                     for(page in pages)page.setLayerType(View.LAYER_TYPE_NONE,null)
                 // Stays in the page host, hidden unless it became the current page meanwhile.
                 if (systemSwitch != null) host.removeView(outgoing)
                 else outgoing.visibility=if(outgoing===activeHostPage())View.VISIBLE else View.INVISIBLE
+                if (opening) releaseVideosWithGameArt()
             }
         }
         crossfadeEnd=end
-        // Speed scales every duration. Fades keep a floor, because fading faster than about 100 ms
-        // brought the Thor's flash back; motion (slide, zoom, scale, flip) can go all the way.
+        // Speed scales every duration. Fades keep a floor, because a fade of about 100 ms (6 frames)
+        // between two very different pages still read as a flicker on Thor; motion (slide, zoom,
+        // scale, flip) can go all the way.
         val speed = transitionSpeedFactors[systemSwitch?.speed ?: transitionSpeed(animationView)]
         fun scaled(ms:Long,floor:Long=0L)=maxOf(floor,(ms*speed).toLong())
-        val fadeMs=scaled(pageCrossfadeMs,100L)
+        val fadeMs=scaled(pageCrossfadeMs,150L)
         val dipOut=scaled(if(opening)dipOutMs else dipBackOutMs,if(opening)100L else 80L)
         val dipHold=scaled(if(opening)dipHoldMs else dipBackHoldMs)
         val dipIn=scaled(if(opening)dipGameInMs else dipInMs,if(opening)80L else 100L)
         val total=when(style) {
             Transition.FADE -> fadeMs
+            Transition.RESET_FADE -> scaled(175L, 150L)
             Transition.FLIP -> scaled(380L)
             Transition.SLIDE_X,Transition.SLIDE_Y -> scaled(pageSlideSmoothMs)
             Transition.DIP -> dipOut+dipHold+dipIn
@@ -653,7 +666,9 @@ open class MainActivity : Activity() {
                 val fade=(t*total/fadeMs).coerceIn(0f,1f)
                 val move=ease.getInterpolation(t)
                 when(style) {
-                    Transition.FADE -> outgoing.alpha=1f-t
+                    // Eased at both ends, so the change in brightness starts and settles gently.
+                    Transition.FADE -> outgoing.alpha=1f-t*t*(3f-2f*t)
+                    Transition.RESET_FADE -> outgoing.alpha = 1f - t * (0.65f + 0.35f * t)
                     Transition.SLIDE_X,Transition.SLIDE_Y -> {
                         val glide=flipEase.getInterpolation(t)
                         incoming.offset(distance*direction*(1f-glide))
@@ -693,7 +708,12 @@ open class MainActivity : Activity() {
             addListener(object:android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation:android.animation.Animator) { end() }
             })
-            start()
+            if (!cachedFade) start()
+        }
+        if (cachedFade) {
+            OneShotPreDrawListener.add(host) {
+                if (!done) crossfade?.start()
+            }
         }
     }
     /**
@@ -862,6 +882,8 @@ open class MainActivity : Activity() {
     }
 
     private fun openSystem(index: Int) {
+        // Opening a game list from Systems: hold game videos until the game artwork is showing.
+        if (!library) GameVideoGate.hold()
         rememberPage(PageDestination(0,true))
         activeTab = 0; selected = index; library = true
         gameCursor = 0
@@ -870,6 +892,24 @@ open class MainActivity : Activity() {
         generation++; scanning = false; games = cached.games
         error = cached.errors.takeIf { it.isNotEmpty() }?.let { "${games.size} games · ${it.size} folder errors. Check ROM library settings." }
         render()
+        // Without a page transition, the game list is already fully shown.
+        if (crossfadeEnd == null) releaseVideosWithGameArt()
+    }
+
+    /** Lets held game videos play once the top screen shows the game artwork. */
+    private fun releaseVideosWithGameArt() {
+        if (!GameVideoGate.held) return
+        val surface = gameMediaSurface
+        if (surface == null || surface.showingArtwork) {
+            GameVideoGate.release()
+            return
+        }
+        surface.artworkShown = {
+            surface.artworkShown = null
+            GameVideoGate.release()
+        }
+        // A game without artwork still gets its video shortly after the page appears.
+        GameVideoGate.hold(600L)
     }
 
     private fun switchGameListSystem(step: Int) {

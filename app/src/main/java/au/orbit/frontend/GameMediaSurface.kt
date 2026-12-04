@@ -22,6 +22,12 @@ internal class GameMediaSurface(context:Context,val content:View, audioPriority:
     private var playing:Uri?=null
     /** The background currently shown (or being faded to), separate from a transition wrapper. */
     private var shown:Drawable=backdrop
+    /** True while this page shows game artwork as its background. */
+    val showingArtwork get() = shown === backdrop && backdrop.hasArtwork
+    /** Called when game artwork becomes this page's background. */
+    var artworkShown: (() -> Unit)?
+        get() = backdrop.artworkShown
+        set(value) { backdrop.artworkShown = value }
     init {
         background=backdrop
         video.frameReadyChanged = { ready ->

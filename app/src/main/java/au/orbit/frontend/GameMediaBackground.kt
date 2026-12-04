@@ -26,12 +26,18 @@ internal class GameMediaBackground(private val context:Context):Drawable() {
     private val artworkBounds = RectF()
     private val layerBounds = RectF()
     private val artworkPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val createdAt = android.os.SystemClock.uptimeMillis()
+    private var shownArtwork = false
     private fun currentBitmap():Bitmap? {
         val custom=media[GameCustomArtwork.HERO]
         if(custom==null && mode=="off")return null
         return custom ?: media[mode]
     }
     private fun isPhysicalMedia() = mode == "physicalmedia" && GameCustomArtwork.HERO !in media
+    /** True once game artwork, not the theme fallback, is the background. */
+    val hasArtwork get() = currentBitmap() != null
+    /** Called when game artwork becomes the background. */
+    var artworkShown: (() -> Unit)? = null
 
     fun update(media: Map<String, Bitmap>) {
         syncSettings()
@@ -41,13 +47,20 @@ internal class GameMediaBackground(private val context:Context):Drawable() {
         val after=currentBitmap()
         if (before === after && wasPhysicalMedia == isPhysicalMedia()) return
         invalidateSelf()
+        if (after != null) artworkShown?.invoke()
         val enteringMedia = before == null && after != null
         val leavingMedia = before != null && after == null
         animation = TransitionSettings.ArtworkAnimation.selected()
         val blendArtwork = mode != "fanart" && before != null &&
             GameMediaSurface.artCrossfadeEnabled(TransitionSettings.View.GAMES)
         fadeAnimator?.cancel()
-        val shouldAnimate = when (animation) {
+        // The page transition already fades a newly opened game list in. Fading its first artwork
+        // in from the dark theme background as well dimmed the page mid-transition, which showed
+        // on Thor as the Systems page blinking. Artwork that arrives later still uses the setting.
+        val openingArtwork = !shownArtwork && after != null &&
+            android.os.SystemClock.uptimeMillis() - createdAt < OPENING_ARTWORK_MS
+        if (after != null) shownArtwork = true
+        val shouldAnimate = !openingArtwork && when (animation) {
             TransitionSettings.ArtworkAnimation.DEFAULT -> enteringMedia || leavingMedia || blendArtwork
             TransitionSettings.ArtworkAnimation.INSTANT -> false
             else -> true
@@ -143,4 +156,9 @@ internal class GameMediaBackground(private val context:Context):Drawable() {
     override fun setAlpha(alpha:Int)=Unit
     override fun setColorFilter(filter:ColorFilter?)=Unit
     @Deprecated("Deprecated in Android") override fun getOpacity()=PixelFormat.OPAQUE
+
+    private companion object {
+        /** First artwork within this long of a game list opening appears with the page, not after it. */
+        const val OPENING_ARTWORK_MS = 350L
+    }
 }

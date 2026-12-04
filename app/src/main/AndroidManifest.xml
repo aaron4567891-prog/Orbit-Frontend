@@ -12,6 +12,7 @@
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/back_to_orbit_service"/>
         </service>
+        <activity android:name=".FocusBounceActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true" android:exported="false"/>
         <activity android:name=".ScraperActivity" android:exported="false"/>
         <activity android:name=".MediaTransferActivity" android:enableOnBackInvokedCallback="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" android:exported="false"/>
         <activity android:name=".AppsActivity" android:exported="false"/>

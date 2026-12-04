@@ -114,6 +114,10 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
         !it.isDestroyed && !it.isFinishing && it.windowManager.defaultDisplay.displayId!=Display.DEFAULT_DISPLAY
     }
     fun bottomDisplay():Int?=bottomHost()?.windowManager?.defaultDisplay?.displayId
+    /** The visible Orbit window on a display, if there is one. */
+    internal fun frontendOn(displayId:Int):Activity?=hosts.firstOrNull {
+        !it.isFinishing && !it.isDestroyed && it.windowManager.defaultDisplay.displayId==displayId
+    }
     internal fun openBottomSettings(bottom: MainActivity) {
         val host = mainHost.get()?.takeIf { !it.isFinishing && !it.isDestroyed } ?: return
         host.showBottomScreenSettings(bottom)

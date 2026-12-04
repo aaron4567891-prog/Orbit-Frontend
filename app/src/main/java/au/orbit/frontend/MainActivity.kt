@@ -1151,6 +1151,7 @@ open class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         FrontendNavigationBar.apply(this)
+        if (windowManager.defaultDisplay.displayId != android.view.Display.DEFAULT_DISPLAY) ThorAudioFocus.bottomScreenResumed()
         if(ready || showingCompanion)FrontendRefreshRate.apply(this)
         if(showingCompanion) {
             DualScreenCoordinator.companionResumed(this)
@@ -1172,6 +1173,7 @@ open class MainActivity : Activity() {
             // frontend rate when its window returns, on either display.
             if(ready || showingCompanion)FrontendRefreshRate.apply(this)
             if (!showingCompanion) updateSystemsMusic()
+            if (windowManager.defaultDisplay.displayId == android.view.Display.DEFAULT_DISPLAY) ThorAudioFocus.topScreenFocused()
         }
     }
     override fun onPause() {

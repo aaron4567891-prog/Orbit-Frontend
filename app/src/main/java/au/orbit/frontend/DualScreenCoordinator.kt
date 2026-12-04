@@ -170,11 +170,17 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
     }
     fun panelCreated(activity: MainActivity) {
         panel = WeakReference(activity); launching = false
-        // Starting an activity on another display changes Android's focused display,
-        // even when its window cannot receive keys. Return focus to the original host
-        // once the panel exists; this reuses its activity without rebuilding the UI.
+        // Starting the panel can change Android's focused display. Return focus to
+        // the library host once the panel exists, reusing its current activity.
         if(!swapping)restoreHostFocus()
     }
+    internal fun dispatchCompanionKey(companion: MainActivity, event: android.view.KeyEvent): Boolean {
+        val host = mainHost.get()?.takeIf {
+            it !== companion && !it.showingCompanion && !it.isFinishing && !it.isDestroyed
+        }
+        return host?.dispatchKeyEvent(event) ?: true
+    }
+
     fun restoreHostFocus() {
         handler.post {
             val host = mainHost.get()?.takeIf { it in hosts && !it.isFinishing && !it.isDestroyed } ?: return@post

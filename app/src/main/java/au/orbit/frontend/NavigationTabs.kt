@@ -28,11 +28,12 @@ object NavigationTabs {
         val density=view.resources.displayMetrics.density
         for(index in 0 until row.childCount) {
             val button=row.getChildAt(index) as? Button ?: continue
-            button.setTextColor(if(index==active)Color.rgb(5,97,195) else Color.WHITE)
+            val selected = button.tag == active
+            button.setTextColor(if(selected)Color.rgb(5,97,195) else Color.WHITE)
             button.background=GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
                 cornerRadius=10*density
-                setStroke(density.toInt().coerceAtLeast(1),if(index==active)Color.rgb(5,97,195) else Color.rgb(38,49,65))
+                setStroke(density.toInt().coerceAtLeast(1),if(selected)Color.rgb(5,97,195) else Color.rgb(38,49,65))
             }
         }
     }
@@ -45,8 +46,9 @@ object NavigationTabs {
             descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
         }
         val row = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-        listOf("Systems", "Android apps", "Settings", "Themes", "Scraping").forEachIndexed { index, label ->
+        listOf(0 to "Systems", 1 to "Android apps", 3 to "Themes", 4 to "Scraping").forEach { (index, label) ->
             row.addView(Button(activity).apply {
+                tag = index
                 text = label; isAllCaps = false; textSize = 14f
                 isFocusable = false
                 isFocusableInTouchMode = false

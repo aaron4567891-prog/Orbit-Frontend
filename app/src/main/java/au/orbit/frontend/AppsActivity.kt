@@ -19,7 +19,7 @@ class AppsActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val direction = NavigationTabs.direction(event.keyCode)
         if (direction != 0) {
-            if (event.action == KeyEvent.ACTION_DOWN) NavigationTabs.openMain(this, if (direction < 0) 0 else 2)
+            if (event.action == KeyEvent.ACTION_DOWN) NavigationTabs.openMain(this, if (direction < 0) 0 else 3)
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN && panel.onKeyDown(event.keyCode, event)) return true

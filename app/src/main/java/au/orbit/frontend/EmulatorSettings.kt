@@ -133,11 +133,12 @@ object EmulatorSettings {
 
         private fun reveal(row: Button, animate: Boolean) {
             val start = view.scrollY
+            val lastScrollPosition = (content.height - (view.height - view.paddingTop - view.paddingBottom)).coerceAtLeast(0)
             val target = when {
                 row.top < start -> row.top
                 row.bottom > start + view.height -> row.bottom - view.height
                 else -> start
-            }
+            }.coerceIn(0, lastScrollPosition)
             revealAnimation?.cancel()
             if (start == target) return
             if (!animate) {
@@ -258,6 +259,137 @@ object EmulatorSettings {
                 }
             }
         }
+        private var sidebarView: LinearLayout? = null
+        private var sidebarRow: LinearLayout? = null
+        private var sidebarTabs = emptyList<TextView>()
+        private var sidebarIndex = 0
+        private var sidebarSelect: (Int) -> Unit = {}
+        private var sidebarLeave: (Int) -> Unit = {}
+        private var pageContent: android.view.View? = null
+        /** While set, pages opened from the sidebar cannot take focus away from it. */
+        private var holdSidebar = false
+        private var sidebarFillApplied = false
+
+        /**
+         * A full-height column of section tabs beside every page. Moving between tabs shows that
+         * section straight away; Right or A moves into it, and Left or B comes back.
+         */
+        fun sidebar(labels: List<String>, selected: Int, slideIn: Boolean = true,
+            leave: (Int) -> Unit = { dialog.dismiss() }, select: (Int) -> Unit) {
+            val dp = { n: Int -> (n * activity.resources.displayMetrics.density).toInt() }
+            sidebarSelect = select
+            sidebarLeave = leave
+            val column = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(19, 27, 39))
+                    val r = dp(18).toFloat()
+                    cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+                }
+            }
+            sidebarTabs = labels.mapIndexed { index, label ->
+                TextView(activity).apply {
+                    text = label; textSize = 14f; setTextColor(Color.WHITE)
+                    gravity = android.view.Gravity.CENTER; isSingleLine = true
+                    setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    isFocusable = true; isFocusableInTouchMode = true; defaultFocusHighlightEnabled = false
+                    setOnFocusChangeListener { _, _ -> paintSidebar() }
+                    setOnClickListener { chooseSidebar(index, hold = true) }
+                    column.addView(this, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(4) })
+                }
+            }
+            sidebarView = column
+            dialog.window?.decorView?.viewTreeObserver?.addOnGlobalFocusChangeListener { _, focused ->
+                if (focused == null || focused in sidebarTabs) return@addOnGlobalFocusChangeListener
+                if (holdSidebar) sidebarTabs.getOrNull(sidebarIndex)?.requestFocus()
+                // Once the page has focus the tabs stop taking it. Otherwise a page that rebuilds
+                // hands focus to the first tab (General) for a frame before its new rows take it.
+                else allowSidebarFocus(false)
+            }
+            chooseSidebar(selected.coerceIn(labels.indices), hold = true)
+            // The drawer slides in from the left edge as the window opens.
+            if (slideIn) androidx.core.view.OneShotPreDrawListener.add(column) {
+                column.translationX = -column.width.toFloat()
+                column.animate().translationX(0f).setDuration(180)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            }
+        }
+        private fun paintSidebar() {
+            val density = activity.resources.displayMetrics.density
+            sidebarTabs.forEachIndexed { index, tab ->
+                tab.background = GradientDrawable().apply {
+                    cornerRadius = 18 * density
+                    setColor(if (index == sidebarIndex) Color.rgb(28, 40, 58) else Color.TRANSPARENT)
+                    setStroke((if (tab.hasFocus()) 2 else 1) * density.toInt().coerceAtLeast(1),
+                        if (tab.hasFocus()) Color.rgb(5, 97, 195) else Color.rgb(38, 49, 65))
+                }
+            }
+        }
+        private fun allowSidebarFocus(allow: Boolean) {
+            sidebarView?.descendantFocusability =
+                if (allow) android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS else android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+        private fun chooseSidebar(index: Int, hold: Boolean) {
+            sidebarIndex = index
+            holdSidebar = hold
+            if (hold) allowSidebarFocus(true)
+            if (hold) sidebarTabs[index].requestFocus()
+            paintSidebar()
+            sidebarSelect(index)
+            if (hold) sidebarTabs[index].requestFocus()
+        }
+        /** Returns focus to the sidebar; false when this window has none. */
+        fun focusSidebar(): Boolean {
+            val tab = sidebarTabs.getOrNull(sidebarIndex) ?: return false
+            holdSidebar = true
+            allowSidebarFocus(true)
+            tab.requestFocus()
+            return true
+        }
+        private fun enterPage() {
+            holdSidebar = false
+            pageContent?.requestFocus(android.view.View.FOCUS_RIGHT)
+            paintSidebar()
+        }
+        /** Handles a key for the sidebar, or returns null to leave it to the page. */
+        private fun sidebarKey(key: Int, event: KeyEvent): Boolean? {
+            if (sidebarTabs.isEmpty()) return null
+            val down = event.action == KeyEvent.ACTION_DOWN
+            val released = event.action == KeyEvent.ACTION_UP && !event.isCanceled
+            val onSidebar = sidebarTabs.any { it.hasFocus() }
+            val shoulder = NavigationTabs.direction(key)
+            if (shoulder != 0) {
+                if (down) chooseSidebar((sidebarIndex + shoulder + sidebarTabs.size) % sidebarTabs.size, hold = onSidebar)
+                return true
+            }
+            if (onSidebar) return when (key) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (down) {
+                        val next = (sidebarIndex + if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1).coerceIn(sidebarTabs.indices)
+                        if (next != sidebarIndex) chooseSidebar(next, hold = true)
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) enterPage(); true }
+                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (released) enterPage(); true }
+                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> { if (released) sidebarLeave(sidebarIndex); true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> true
+                else -> null
+            }
+            if (key != KeyEvent.KEYCODE_DPAD_LEFT) return null
+            val focused = dialog.currentFocus
+            if (focused is android.widget.EditText) return null
+            if (keys(key, event)) return true
+            if (down) {
+                // Leave the page only from its left edge, so grids and button rows still move left.
+                val next = focused?.focusSearch(android.view.View.FOCUS_LEFT)
+                if (next != null && next !in sidebarTabs) return false
+                focusSidebar()
+            }
+            return true
+        }
         fun clearTabs(title:String) {
             browse.scope(title)
             isTabbed=false;tabsView=null;sectionTitle=null;tabButtons=emptyList();onShoulder=null
@@ -276,6 +408,7 @@ object EmulatorSettings {
             dialog.setOnDismissListener { DualScreenCoordinator.refreshMedia() }
             dialog.setOnKeyListener { _, key, event ->
                 if(key==KeyEvent.KEYCODE_BUTTON_START && activity is MainActivity && activity.handleStartShortcut(event))return@setOnKeyListener true
+                sidebarKey(key, event)?.let { return@setOnKeyListener it }
                 if(fullScreen && (key==KeyEvent.KEYCODE_BUTTON_B || key==KeyEvent.KEYCODE_BACK)) {
                     if(event.action==KeyEvent.ACTION_DOWN && keys(key,event))handledBackDown=event.downTime
                     if(event.action==KeyEvent.ACTION_UP) {
@@ -313,9 +446,55 @@ object EmulatorSettings {
                 }
                 if (content.parent !== frame) frame.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
             } else {
-                dialog.setTitle(title)
-                frame.removeAllViews()
-                frame.addView(content, LinearLayout.LayoutParams(-1, -1))
+                val side = sidebarView
+                // Beside the drawer the title sits over the page, so the drawer runs the full height.
+                dialog.setTitle(if (side == null) title else "")
+                if (side == null) {
+                    frame.removeAllViews()
+                    frame.addView(content, LinearLayout.LayoutParams(-1, -1))
+                } else {
+                    val row = sidebarRow ?: object : LinearLayout(activity) {
+                        // Touching the page lets it take focus from the sidebar.
+                        override fun onInterceptTouchEvent(event: android.view.MotionEvent): Boolean {
+                            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && event.x > side.right) holdSidebar = false
+                            return false
+                        }
+                    }.also { sidebarRow = it }
+                    if (row.parent !== frame) {
+                        frame.removeAllViews()
+                        frame.addView(row, LinearLayout.LayoutParams(-1, -1))
+                    }
+                    if (side.parent !== row) {
+                        (side.parent as? android.view.ViewGroup)?.removeView(side)
+                        row.addView(side, 0, LinearLayout.LayoutParams((168 * activity.resources.displayMetrics.density).toInt(), -1))
+                    }
+                    while (row.childCount > 1) row.removeViewAt(1)
+                    (content.parent as? android.view.ViewGroup)?.removeView(content)
+                    val dp = { n: Int -> (n * activity.resources.displayMetrics.density).toInt() }
+                    val header = LinearLayout(activity).apply {
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        setPadding(dp(18), dp(10), dp(12), dp(4))
+                        addView(TextView(activity).apply {
+                            text = title; textSize = 21f; setTextColor(Color.WHITE)
+                            typeface = android.graphics.Typeface.DEFAULT_BOLD; isSingleLine = true
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                        if (backLabel.isNotBlank()) addView(Button(activity).apply {
+                            text = backLabel; isAllCaps = false; textSize = 14f; setTextColor(Color.WHITE)
+                            isFocusable = false; backgroundTintList = null
+                            background = GradientDrawable().apply {
+                                setColor(Color.TRANSPARENT); cornerRadius = dp(18).toFloat(); setStroke(dp(1), Color.rgb(38, 49, 65))
+                            }
+                            setOnClickListener { goBack() }
+                        }, LinearLayout.LayoutParams(-2, dp(40)))
+                    }
+                    row.addView(LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(header)
+                        addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+                    }, LinearLayout.LayoutParams(0, -1, 1f))
+                }
+                pageContent = content
             }
             if (!dialog.isShowing) {
                 dialog.window?.apply {
@@ -342,6 +521,22 @@ object EmulatorSettings {
                     }
                 }
             }
+            if (sidebarView != null && !sidebarFillApplied) {
+                sidebarFillApplied = true
+                // The dialog's panels wrap their content; stretch them so the drawer keeps the full
+                // height whatever page is beside it.
+                var view: android.view.View = frame
+                while (true) {
+                    val parent = view.parent as? android.view.ViewGroup ?: break
+                    view.layoutParams = view.layoutParams?.apply {
+                        if (this is LinearLayout.LayoutParams && (parent as? LinearLayout)?.orientation == LinearLayout.VERTICAL) {
+                            height = 0; weight = 1f
+                        } else height = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    }
+                    if (parent.id == android.R.id.content) break
+                    view = parent
+                }
+            }
             if (isTabbed && !tabbedLayoutApplied) {
                 tabbedLayoutApplied = true
                 frame.setPadding((16*activity.resources.displayMetrics.density).toInt(),0,(16*activity.resources.displayMetrics.density).toInt(),0)
@@ -359,7 +554,7 @@ object EmulatorSettings {
                 clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).apply {
-                visibility = if (backLabel.isBlank()) android.view.View.GONE else android.view.View.VISIBLE
+                visibility = if (backLabel.isBlank() || sidebarView != null) android.view.View.GONE else android.view.View.VISIBLE
                 text = backLabel
                 setOnClickListener { goBack() }
             }
@@ -465,6 +660,8 @@ object EmulatorSettings {
         var selected=if(game==null)repository.selected(system)?.id else repository.gameOverride(system,game)?.id
         val rows=Rows(activity, window.isTabbed, smoothSelection = window.smoothSelection || game != null,
             onSelection = window::selectCompanionOption)
+        // Keep the final emulator row steady when scrolling reaches the end.
+        rows.view.overScrollMode = android.view.View.OVER_SCROLL_NEVER
         val offset=if(game==null)0 else 1
         val entries=EmulatorGroups.group(profiles)
         // A RetroArch build opens to show its cores; the build holding the current choice starts open.

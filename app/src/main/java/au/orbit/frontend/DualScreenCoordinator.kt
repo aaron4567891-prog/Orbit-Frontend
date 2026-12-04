@@ -249,10 +249,17 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
         if(swapping)return
         val host = mainHost.get()?.takeIf { !it.showingCompanion && !it.isFinishing && !it.isDestroyed } ?: return
         val hostDisplay=host.windowManager.defaultDisplay.displayId
-        val displays=DualScreenManager(host).displays().filter { it.state!=Display.STATE_OFF }
+        val all=DualScreenManager(host).displays()
+        val displays=all.filter { it.state!=Display.STATE_OFF }
         val other=displays.firstOrNull { it.displayId!=hostDisplay }
         val existing = panel.get()?.takeIf { it.showingCompanion }
-        if (other == null) { existing?.finish(); return }
+        if (other == null) {
+            // On wake Thor turns the top screen on before the bottom one. Closing the panel while the bottom
+            // screen is only off shows Thor's launcher there until a new panel opens, so keep it until the
+            // screen is actually gone.
+            if(all.none { it.displayId!=hostDisplay })existing?.finish()
+            return
+        }
         if (existing != null && !existing.isFinishing && !existing.isDestroyed && existing.windowManager.defaultDisplay.displayId == other.displayId) {
             val bottom=displays.firstOrNull { it.displayId!=Display.DEFAULT_DISPLAY }
             val preferred=if(preferredBottom(host))bottom?.displayId ?: Display.DEFAULT_DISPLAY else Display.DEFAULT_DISPLAY

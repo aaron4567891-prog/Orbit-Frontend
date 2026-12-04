@@ -433,7 +433,7 @@ object EmulatorSettings {
             return
         }
         val panel = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val search = EditText(activity).apply { hint = "Search systems"; setSingleLine() }
+        val search = EditText(activity).apply { hint = "Search systems"; setSingleLine(); keepKeyboardInline() }
         val rows = Rows(activity,onSelection=window::selectCompanionOption)
         panel.addView(search); panel.addView(rows.view, LinearLayout.LayoutParams(-1, 0, 1f))
         fun filter(query: String) {

@@ -209,3 +209,8 @@ class EmulatorLaunchManager(private val activity: Activity) {
         GameSessionManager.displayName = "Display $displayId"
     }
 }
+
+/** Keeps the keyboard below the window. On a wide screen Android otherwise covers it with a full white edit screen. */
+internal fun android.widget.EditText.keepKeyboardInline() {
+    imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN
+}

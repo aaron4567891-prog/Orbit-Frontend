@@ -116,7 +116,7 @@ class GameScraperPopup(
 
     private fun edit(provider: String, query: String) {
         val panel = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val input = EditText(activity).apply { setSingleLine(); setText(query); hint = "Game title" }
+        val input = EditText(activity).apply { setSingleLine(); setText(query); hint = "Game title"; keepKeyboardInline() }
         val search = Button(activity).apply {
             text = "Search"
             setOnClickListener { input.text.toString().trim().takeIf { it.isNotBlank() }?.let { search(provider, it) } }

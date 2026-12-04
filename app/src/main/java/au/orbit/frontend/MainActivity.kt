@@ -1920,7 +1920,7 @@ open class MainActivity : Activity() {
     }
     private fun chooseSystem() {
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), 0) }
-        val search = EditText(this).apply { hint = "Search ${populated.size} systems"; setSingleLine() }
+        val search = EditText(this).apply { hint = "Search ${populated.size} systems"; setSingleLine(); keepKeyboardInline() }
         val list = ListView(this)
         var matches = systems.indices.toList()
         fun update(query: String) {
@@ -3107,7 +3107,7 @@ open class MainActivity : Activity() {
                             val editors = fields.map { (key, title) ->
                                 detail.addView(text(title, 13f, muted))
                                 val editor = EditText(this).apply {
-                                    isSingleLine = true; textSize = 16f; setTextColor(Color.WHITE)
+                                    isSingleLine = true; textSize = 16f; setTextColor(Color.WHITE); keepKeyboardInline()
                                     inputType = android.text.InputType.TYPE_CLASS_TEXT or
                                         if (key.contains("password", true) || key == "apiKey") android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
                                         else android.text.InputType.TYPE_TEXT_VARIATION_NORMAL
@@ -4356,7 +4356,7 @@ open class MainActivity : Activity() {
         val editors = fields.map { field ->
             body.addView(TextView(host).apply { text = field.label })
             EditText(host).apply {
-                isSingleLine = true
+                isSingleLine = true; keepKeyboardInline()
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or if (field.secret)
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_VARIATION_NORMAL
                 if (field.secret) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO

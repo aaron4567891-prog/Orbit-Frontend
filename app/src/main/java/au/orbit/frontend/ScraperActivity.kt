@@ -106,7 +106,7 @@ class ScraperActivity : Activity() {
         val editors=fields.map { (key,title) ->
             body.addView(label(title))
             key to EditText(this).apply {
-                isSingleLine=true;setTextColor(Color.WHITE)
+                isSingleLine=true;setTextColor(Color.WHITE);keepKeyboardInline()
                 inputType=InputType.TYPE_CLASS_TEXT or if(key.contains("password",true)||key=="apiKey") InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_NORMAL
                 setText(preferences.getString("$provider.$key",""));body.addView(this)
             }
@@ -218,7 +218,7 @@ class ScraperActivity : Activity() {
         val initialTitle = ScreenScraperMatch.cleanTitle(game.title)
         val input=EditText(this).apply {
             setText(initialTitle)
-            setTextColor(Color.WHITE);isSingleLine=true
+            setTextColor(Color.WHITE);isSingleLine=true;keepKeyboardInline()
         }
         body.addView(input)
         action("Search $provider") {

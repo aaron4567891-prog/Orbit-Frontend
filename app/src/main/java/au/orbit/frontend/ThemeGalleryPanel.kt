@@ -292,7 +292,7 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
         val back = { gallery() }
         val bases = OrbitThemes.list()
         var baseIndex = bases.indexOfFirst { it.id == OrbitThemes.current().id }.coerceAtLeast(0)
-        val name = EditText(activity).apply { hint = "Theme name"; setSingleLine(); setText("My Orbit theme"); selectAll() }
+        val name = EditText(activity).apply { hint = "Theme name"; setSingleLine(); keepKeyboardInline(); setText("My Orbit theme"); selectAll() }
         showTool("Create Orbit theme", back) {
             addView(name)
             lateinit var base: Button

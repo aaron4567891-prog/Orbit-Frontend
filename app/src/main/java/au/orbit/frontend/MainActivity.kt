@@ -2048,17 +2048,20 @@ open class MainActivity : Activity() {
     }
     private fun chooseEmulator(game: Game, screenOverride:String?=null, spec:SystemSpec=system) {
         val emulatorRepository=EmulatorProfileRepository(this)
-        val savedProfile=emulatorRepository.selectedForGame(spec,game)
+        fun accepts(candidate: EmulatorProfile) = candidate.filenameRegex?.let { Regex(it,RegexOption.IGNORE_CASE).matches(game.fileName) }
+            ?: (game.fileName.substringAfterLast('.').lowercase() in candidate.extensions)
+        val chosenProfile=emulatorRepository.selectedForGame(spec,game)
+        // A system can mix formats that only one emulator opens, such as Peanuts Native's .nup files beside
+        // NSPs for Eden. Such a file uses an emulator that accepts it, and the system's choice stays as it is.
+        val savedProfile=chosenProfile?.takeIf(::accepts)
         val profile = savedProfile ?: InstalledEmulators.available(this,emulatorRepository.forSystem(spec))
-            .filter { candidate -> candidate.installed(this) &&
-                (candidate.filenameRegex?.let { Regex(it,RegexOption.IGNORE_CASE).matches(game.fileName) }
-                    ?: (game.fileName.substringAfterLast('.').lowercase() in candidate.extensions)) }
+            .filter { candidate -> candidate.installed(this) && accepts(candidate) }
             .sortedBy { it.component.packageName.startsWith("com.retroarch") }
             .firstOrNull()
         if (profile != null) {
             runCatching {
                 EmulatorLaunchManager(this).launch(game, GameLaunchDisplay.display(this,spec,game,screenOverride), profile)
-                if(savedProfile==null)emulatorRepository.select(spec,profile)
+                if(chosenProfile==null)emulatorRepository.select(spec,profile)
             }
                 .onFailure { AlertDialog.Builder(this).setTitle("Unable to launch ${profile.name}").setMessage(it.message).setPositiveButton("OK", null).show() }
             return

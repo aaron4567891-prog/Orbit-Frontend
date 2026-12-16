@@ -47,7 +47,9 @@ internal object ScreenScraperMatch {
         "germany", "russia", "uk", "united kingdom", "netherlands", "sweden", "denmark",
         "norway", "finland", "portugal", "mexico", "argentina", "ntsc", "pal"
     )
-    private val releaseQualifier = Regex("""(?i)^(?:rev(?:ision)?\b.*|v\d.*|(?:disc|disk|cd)\s*[-. ]*(?:\d+|[ivx]+)(?:\s+of\s+\d+)?|(?:[a-z]{2}\s*,\s*)+[a-z]{2}|[a-z]{4}-\d{5}|edc|redump|[!])$""")
+    // Also dump tags that are never part of a title: Switch title IDs (16 hex digits), copy numbers and
+    // years such as "(1)" or "[0]", and content or source labels such as [Base], [Update] or [eShop].
+    private val releaseQualifier = Regex("""(?i)^(?:rev(?:ision)?\b.*|v\d.*|(?:disc|disk|cd)\s*[-. ]*(?:\d+|[ivx]+)(?:\s+of\s+\d+)?|(?:[a-z]{2}\s*,\s*)+[a-z]{2}|[a-z]{4}-\d{5}|edc|redump|[!]|[0-9a-f]{16}|\d{1,4}|base|update|upd|dlc|eshop|cart(?:ridge)?|digital|trimmed|nsz|xcz)$""")
     private val trailingArticle = Regex(""",\s*(The|A|An)(?=$|\s*[-:–—])""", RegexOption.IGNORE_CASE)
     private val accents = Regex("""\p{M}+""")
     private val roman = mapOf("ii" to "2", "iii" to "3", "iv" to "4", "v" to "5",

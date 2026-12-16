@@ -37,6 +37,19 @@ class ScraperClientTest {
         assertEquals(listOf(match), ScreenScraperMatch.rank("FORMULA ONE 99 [Europe, Japan]", listOf(match), "57"))
     }
 
+    @Test fun switchDumpTagsAreLeftOutOfTheSearchName() {
+        assertEquals("Super Mario Odyssey", ScreenScraperMatch.cleanTitle("Super Mario Odyssey (1)"))
+        assertEquals("The Legend of Zelda Echoes of Wisdom",
+            ScreenScraperMatch.cleanTitle("The Legend of Zelda Echoes of Wisdom [01008CF01BAAC000][EUR][0][Base][eShop]"))
+        assertEquals("Crash Bandicoot 4 Its About Time",
+            ScreenScraperMatch.cleanTitle("Crash Bandicoot 4 Its About Time [010073401175E000][v131072]"))
+        // Bracketed words that may be part of a title stay.
+        assertEquals("Pac-Man Championship Edition DX Plus",
+            ScreenScraperMatch.cleanTitle("Pac-Man Championship Edition (DX Plus)"))
+        val match = ScraperClient.Match("1", "Crash Bandicoot 4 : It's About Time", "", JSONObject().put("systeme", JSONObject().put("id", "225")))
+        assertEquals(listOf(match), ScreenScraperMatch.rank("Crash Bandicoot 4 Its About Time [010073401175E000][v131072]", listOf(match), "225"))
+    }
+
     @Test fun screenScraperSearchesHyphenatedNamesAndMatchesCaseInsensitively() {
         val match = ScraperClient.Match("19605", "G-Police", "PlayStation", JSONObject())
         assertEquals(listOf("g-police", "g police"), ScraperClient.searchQueries("g-police (USA)"))

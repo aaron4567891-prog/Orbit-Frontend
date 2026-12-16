@@ -196,11 +196,17 @@ internal class SystemsMusic(private val context: Context) {
                     prepared = true
                     recoveries = 0
                     next.isLooping = true
-                    if (resumeAt > 0 && resumeAt < next.duration) next.seekTo(resumeAt)
-                    if (canPlay() && hasFocus && !focusPaused) {
+                    fun begin() {
+                        if (player !== next || !canPlay() || !hasFocus || focusPaused) return
                         applyMediaVolume()
-                        next.start()
+                        startWithFade(next)
                     }
+                    // Start only once the seek has landed: starting first played a moment from the
+                    // beginning of the track before jumping, which popped.
+                    if (resumeAt > 0 && resumeAt < next.duration) {
+                        next.setOnSeekCompleteListener { it.setOnSeekCompleteListener(null); begin() }
+                        next.seekTo(resumeAt)
+                    } else begin()
                 }
             }
             next.setOnErrorListener { failed, what, extra ->
@@ -213,6 +219,22 @@ internal class SystemsMusic(private val context: Context) {
             Log.w("OrbitSystemsMusic", "Could not open the Systems track", failure)
             stop()
         }
+    }
+
+    /** Starts [target] from silence, so resuming part-way through the track doesn't click. */
+    private fun startWithFade(target: MediaPlayer) {
+        val fade = runCatching {
+            target.createVolumeShaper(
+                android.media.VolumeShaper.Configuration.Builder()
+                    .setDuration(260L)
+                    .setCurve(floatArrayOf(0f, 1f), floatArrayOf(0f, 1f))
+                    .setInterpolatorType(android.media.VolumeShaper.Configuration.INTERPOLATOR_TYPE_CUBIC)
+                    .build()
+            )
+        }.getOrNull()
+        // Applied before starting, the fade holds the player silent until playback begins.
+        runCatching { fade?.apply(android.media.VolumeShaper.Operation.PLAY) }
+        target.start()
     }
 
     private fun playbackFailed() {

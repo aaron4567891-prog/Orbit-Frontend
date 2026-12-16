@@ -152,7 +152,10 @@ class GameVideoPreview(
 
     private fun playPrepared(media: MediaPlayer) {
         media.start()
-        if (media.trackInfo.any { it.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO }) {
+        // Reading the track list throws for some files; such a clip plays without sound.
+        val hasAudio = runCatching { media.trackInfo.any { it.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO } }
+            .getOrDefault(false)
+        if (hasAudio) {
             playingPreviews.add(this)
             selectAudiblePreview()
         }

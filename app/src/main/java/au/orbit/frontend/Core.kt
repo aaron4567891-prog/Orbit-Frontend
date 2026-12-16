@@ -98,14 +98,22 @@ class LibraryRepository(private val context: Context) {
         val found = RomScanner.discover(source, rootName, systems, cancelled, progress)
         return found.folders.mapValues { (_, uris) -> uris.map { if (it.isBlank()) root else Uri.parse(it) } } to found.notes
     }
+    /** File types an emulator can open that don't belong in the game list, such as Switch homebrew apps (.nro). */
+    private val listHiddenExtensions = mapOf("switch" to setOf("nro"))
+
     fun scanReport(system: SystemSpec, cancelled: () -> Boolean = { false }, progress: (Int) -> Unit = {}): RomScanResult {
         val paths = folders(system)
         val sourceErrors = mutableListOf<String>()
         val sources = paths.mapNotNull { uri -> runCatching { DocumentRomSource(context, uri) }.onFailure { sourceErrors.add("$uri: ${it.message}") }.getOrNull() }
-        val extensions = system.extensions + EmulatorProfileRepository(context).forSystem(system).flatMap { it.extensions }
+        val extensions = system.extensions + EmulatorProfileRepository(context).forSystem(system).flatMap { it.extensions } -
+            listHiddenExtensions[system.id].orEmpty()
         val result = ArcadeNames.apply(context, system, RomScanner.scan(sources, extensions, cancelled, progress,detectPs3Folders=system.id=="ps3",
             readPlaylist = context::readRomPlaylist).let { it.copy(errors = sourceErrors + it.errors) })
         if (cancelled()) throw java.util.concurrent.CancellationException()
+        // A folder that could not be read (an SD card not mounted yet, storage still starting) finds no games.
+        // Keep the saved list in that case instead of replacing it with an empty one.
+        if (result.games.isEmpty() && result.errors.isNotEmpty() && cached(system)?.games?.isNotEmpty() == true)
+            error("${system.title}: ${result.errors.first()}")
         val json = org.json.JSONObject().put("folders", org.json.JSONArray(paths.map { it.toString() })).put("scannedAt", System.currentTimeMillis())
             .put("errors", org.json.JSONArray(result.errors)).put("games", org.json.JSONArray(result.games.map { org.json.JSONObject().put("title", it.title).put("uri", it.uri).put("fileName", it.fileName).put("directory",it.directory) }))
         UserDataStore.writeLibrary(context, system.id, json.toString())

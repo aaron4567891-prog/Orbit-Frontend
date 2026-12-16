@@ -2949,12 +2949,6 @@ open class MainActivity : Activity() {
                             .onSuccess { DualScreenCoordinator.refreshBottomControls(); redrawSection() }
                             .onFailure(::showDataError)
                     }
-                    val dockSlots = AppDock.slots(this)
-                    option("App dock slots", "Press A to choose 1–5 slots.", dockSlots.toString()) {
-                        runCatching { UserDataStore.put(this, "settings", "appDockSlots", dockSlots % 5 + 1) }
-                            .onSuccess { DualScreenCoordinator.refreshBottomControls(); redrawSection() }
-                            .onFailure(::showDataError)
-                    }
                 } else {
                     val statusHidden = UserDataStore.int(this, FrontendNavigationBar.HIDE_STATUS_BAR_KEY, 0) != 0
                     option("Status bar", "Show the clock, battery and Android icons on the top screen. Swipe down from the top to see them when hidden.",

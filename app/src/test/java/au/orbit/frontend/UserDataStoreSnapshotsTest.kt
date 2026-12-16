@@ -32,7 +32,6 @@ class UserDataStoreSnapshotsTest {
         try {
             state.set(UserDataStore,null)
             assertEquals(0,UserDataStore.cachedInt("hideNavigationBar",0))
-            assertEquals(5,AppDock.slots(ContextWrapper(null)))
             assertEquals(true,AppDock.enabled(ContextWrapper(null)))
             assertEquals(null,UserDataStore.cachedString("settings","appDockSlot0"))
         }

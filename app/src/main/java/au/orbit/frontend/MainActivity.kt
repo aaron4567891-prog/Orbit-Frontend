@@ -1008,6 +1008,13 @@ open class MainActivity : Activity() {
             var refreshSavedLibrary = false
             val result = runCatching {
                 UserDataStore.initialize(this)
+                if (UserDataStore.accessError != null) {
+                    // Straight after a reboot shared storage may not be ready yet; wait for it instead of
+                    // reporting the folder as unavailable. Skip scan stops waiting.
+                    runOnUiThread { if (!isDestroyed && !ready) startupStatus.text = "Waiting for storage…" }
+                    UserDataStore.awaitAccess(this, cancelled = { skipStartup.get() || isDestroyed })
+                    runOnUiThread { if (!isDestroyed && !ready) startupStatus.text = "Preparing systems and your data folder…" }
+                }
                 if (!restoreGameList) runOnUiThread {
                     if (!isDestroyed && !isFinishing && !ready && !showingCompanion &&
                         intent.getIntExtra("navigationTab", 0) == 0) {

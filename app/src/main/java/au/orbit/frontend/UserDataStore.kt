@@ -106,6 +106,25 @@ object UserDataStore {
             state = if (recovery(context).exists()) parseSettings(recovery(context).readBytes()) else JSONObject().put("schemaVersion", 1)
         }
     }
+    /**
+     * Retries the user data folder for a while when it can't be read. Orbit starts as the Home app straight
+     * after a reboot, before Android's shared storage is ready, so the first attempt can fail even though the
+     * folder is fine. Shortly after boot this waits up to [bootWaitMs]; otherwise only briefly.
+     * Call it off the main thread. Returns true once the folder is readable.
+     */
+    fun awaitAccess(context: Context, cancelled: () -> Boolean = { false }, bootWaitMs: Long = 45_000L): Boolean {
+        initialize(context)
+        val sinceBoot = android.os.SystemClock.elapsedRealtime()
+        val limit = if (sinceBoot < 5 * 60_000L) bootWaitMs else 3_000L
+        val started = android.os.SystemClock.elapsedRealtime()
+        while (accessError != null && !cancelled() && android.os.SystemClock.elapsedRealtime() - started < limit) {
+            Thread.sleep(1_000L)
+            synchronized(this) { lastAccessAttempt = 0L }
+            initialize(context)
+        }
+        return accessError == null
+    }
+
     private fun parseSettings(bytes: ByteArray) = JSONObject(bytes.toString(Charsets.UTF_8)).also {
         require(it.getInt("schemaVersion") == 1) { "Unsupported settings version" }
     }

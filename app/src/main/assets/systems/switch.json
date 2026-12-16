@@ -240,6 +240,16 @@
       "killPackageProcesses": false,
       "killPackageProcessesWarning": false,
       "extra": ""
+    },
+    {
+      "name": "Peanuts Native Personal",
+      "uniqueId": "switch.dev.peanuts.native.personal",
+      "description": "Supported extensions: nup.",
+      "acceptedFilenameRegex": "^(.*)\\.(?:nup)$",
+      "amStartArguments": "-n dev.nxnative.android.peanutpersonal/dev.peanuts.launch.LaunchActivity\n -e game {file.path}",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
     }
   ]
 }

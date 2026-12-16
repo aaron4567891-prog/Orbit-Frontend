@@ -6639,7 +6639,7 @@
         "nsp",
         "xci"
       ],
-      "players": 22,
+      "players": 23,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -6664,7 +6664,8 @@
         "switch.dev.igawa6.edenduo.dev",
         "switch.dev.lemon.lemon_emulator",
         "switch.dev.lemon.lemon_emulator.lite",
-        "switch.dev.peanuts.native"
+        "switch.dev.peanuts.native",
+        "switch.dev.peanuts.native.personal"
       ]
     },
     {

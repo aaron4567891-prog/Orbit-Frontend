@@ -16,7 +16,27 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.exp
 
-/** Scrolls game artwork along a straight wheel, emphasizing the game at its center. */
+/** How game artwork moves as the wheel scrolls. Saved by [id] in the game list's animation settings. */
+internal enum class GameWheelMotion(val id: Int, val label: String) {
+    /** Games shrink and fade with distance from the selection. */
+    STRAIGHT(0, "Straight"),
+    /** Games also bend away along an arc and tilt, like the rim of a wheel. */
+    CURVE(1, "Curve"),
+    /** Games beside the selection turn in 3D to face it. */
+    COVER_FLOW(2, "Cover flow"),
+    /** The selected game gives a small bounce when the wheel stops on it. */
+    POP(3, "Pop");
+
+    companion object {
+        const val KEY = "gameWheelMotion"
+        fun selected(): GameWheelMotion {
+            val id = TransitionSettings.int(KEY, STRAIGHT.id, TransitionSettings.View.GAMES)
+            return entries.firstOrNull { it.id == id } ?: STRAIGHT
+        }
+    }
+}
+
+/** Scrolls game artwork along a wheel, emphasizing the game at its center. */
 internal class GameWheelView(
     context: Context,
     private val games: List<Game>,
@@ -219,17 +239,82 @@ internal class GameWheelView(
         if (itemExtent <= 0) return
         val viewport = if (vertical) height else width
         val center = viewportCenter
+        val motion = GameWheelMotion.selected()
+        val selectedItem = if (popAmount > 0f) layout.findViewByPosition(cursor) else null
         for (index in 0 until childCount) {
             val item = getChildAt(index)
             val position = itemCenter(item) - pixelRemainder
             if (position < -itemExtent / 2f || position > viewport + itemExtent / 2f) continue
-            val distance = abs(position - center) / itemExtent
+            // Slots from the selection: negative before it, positive after it, in reading order.
+            val offset = (position - center) / itemExtent * axisDirection
+            val distance = abs(offset)
             val emphasis = (1f - distance * 0.30f).coerceIn(0.4f, 1f)
-            val scale = 0.65f + 0.35f * emphasis
+            val pop = if (item === selectedItem) 1f + 0.09f * popAmount else 1f
+            val scale = (0.65f + 0.35f * emphasis) * pop
             item.scaleX = scale
             item.scaleY = scale
             item.alpha = 0.72f + 0.28f * emphasis
             if (vertical) item.translationY = -pixelRemainder else item.translationX = -pixelRemainder
+            // Every style sets the other properties too, so changing style leaves nothing behind.
+            var across = 0f
+            var tilt = 0f
+            var turn = 0f
+            when (motion) {
+                GameWheelMotion.CURVE -> {
+                    val bend = offset.coerceIn(-3f, 3f)
+                    // Rows of a vertical wheel are wide, so they bend and tilt less.
+                    across = itemExtent * (if (vertical) 0.07f else 0.11f) * bend * bend
+                    tilt = bend * if (vertical) 2.5f else 7f
+                }
+                GameWheelMotion.COVER_FLOW -> turn = offset.coerceIn(-1f, 1f) * 48f
+                else -> Unit
+            }
+            if (vertical) {
+                item.translationX = across * axisDirection
+                item.rotation = -tilt
+                item.rotationX = -turn
+                item.rotationY = 0f
+            } else {
+                item.translationY = across
+                item.rotation = tilt * axisDirection
+                item.rotationY = -turn * axisDirection
+                item.rotationX = 0f
+            }
+        }
+    }
+
+    /** 0 at rest; rises and falls once as the selected game pops (the Pop style). */
+    private var popAmount = 0f
+    private var popAnimation: android.animation.ValueAnimator? = null
+
+    private fun popSelected() {
+        popAnimation?.cancel()
+        if (GameWheelMotion.selected() != GameWheelMotion.POP) return
+        popAnimation = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260L
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                // A quick rise and a softer settle.
+                popAmount = kotlin.math.sin(Math.PI * t).toFloat() * (1f - 0.35f * t)
+                updateWheelPositions()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    popAmount = 0f
+                    updateWheelPositions()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun stopPop() {
+        popAnimation?.cancel()
+        popAnimation = null
+        if (popAmount != 0f) {
+            popAmount = 0f
+            updateWheelPositions()
         }
     }
 
@@ -370,12 +455,16 @@ internal class GameWheelView(
     private fun setMoving(value: Boolean) {
         if (moving == value) return
         moving = value
+        if (value) stopPop()
         motionChanged(value)
     }
 
     private fun finishMotion() {
+        val wasMoving = moving
         settled()
         setMoving(false)
+        // Only a scroll that just stopped pops; jumping straight to a game does not.
+        if (wasMoving) popSelected()
     }
 
     fun endMotion() {
@@ -386,6 +475,7 @@ internal class GameWheelView(
     }
 
     override fun onDetachedFromWindow() {
+        stopPop()
         removeCallbacks(applyNextArtwork)
         // Cached holders can be reused when the wheel is shown again.
         artworkUpdates.values.forEach { it() }

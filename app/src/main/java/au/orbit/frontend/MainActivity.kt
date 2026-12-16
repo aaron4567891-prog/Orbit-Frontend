@@ -3887,11 +3887,13 @@ open class MainActivity : Activity() {
             { "Background animation · ${TransitionSettings.ArtworkAnimation.selected().label}" },
             { "Launch animation · ${TransitionSettings.LaunchAnimation.selected().label}" },
             { "System switching · ${systemSwitchAnimation().label}" },
+            { "Scrolling · ${GameWheelMotion.selected().label}" },
             { "Spin discs · ${if (spinDiscsEnabled()) "On" else "Off"}" }
         )
         menu.liveActions("Animation", labels, { index ->
             val backToAnimations = { showGameAnimations(menu, back, index) }
-            if (index == 0) showGameArtworkAnimations(menu, backToAnimations)
+            if (index == 3) showGameWheelMotions(menu, backToAnimations)
+            else if (index == 0) showGameArtworkAnimations(menu, backToAnimations)
             else if (index == 1) {
                 val styles = TransitionSettings.LaunchAnimation.entries
                 val styleLabels = styles.map { style ->
@@ -3907,6 +3909,19 @@ open class MainActivity : Activity() {
                     .onFailure(::showDataError)
             }
         }, back, initialSelection = focused)
+    }
+
+    /** How games move as the game wheel scrolls; it applies at once to an open wheel. */
+    private fun showGameWheelMotions(menu: EmulatorSettings.MenuWindow, back: () -> Unit) {
+        val styles = GameWheelMotion.entries
+        val labels = styles.map { style ->
+            { if (style == GameWheelMotion.selected()) "${style.label} (selected)" else style.label }
+        }
+        menu.liveActions("Scrolling", labels, { index ->
+            runCatching {
+                TransitionSettings.put(this, GameWheelMotion.KEY, styles[index].id, TransitionSettings.View.GAMES)
+            }.onSuccess { activeGameWheel()?.requestLayout() }.onFailure(::showDataError)
+        }, back, initialSelection = GameWheelMotion.selected().ordinal)
     }
 
     private fun showGameArtworkAnimations(menu: EmulatorSettings.MenuWindow, back: () -> Unit) {

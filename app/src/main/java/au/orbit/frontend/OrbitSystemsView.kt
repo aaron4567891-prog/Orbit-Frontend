@@ -13,6 +13,8 @@ import kotlin.math.roundToInt
 private const val WHEEL_HOLD_DELAY_MS = 240L
 /** How much a picked-up logo grows; carried logos are sized so this still fits their frame. */
 private const val LIFT_SCALE = 1.15f
+/** Where the bottom row of systems starts, as a share of the view's height. */
+private const val STRIP_TOP = 0.78f
 private const val WHEEL_HOLD_RAMP_MS = 1200f
 private const val WHEEL_HOLD_START_SPEED = 8f
 private const val WHEEL_HOLD_MAX_SPEED = 24f
@@ -537,6 +539,7 @@ class OrbitSystemsView(
         val newSlot = cursor - newFirst
         stripFirst = newFirst
         stripAnimation?.cancel()
+        stripCoasting = false
         // Wrapping from one end to the other jumps without sliding.
         if (kotlin.math.abs(step) > 1 || kotlin.math.abs(newFirst - oldFirst) > 1) { stripFramePos = newSlot.toFloat(); stripScroll = 0f; invalidate(); return }
         val fromFrame = oldSlot.toFloat(); val fromScroll = (newFirst - oldFirst).toFloat()
@@ -559,13 +562,13 @@ class OrbitSystemsView(
         getLocationInWindow(windowLocation)
         glassScreen.set(-windowLocation[0].toFloat(), -windowLocation[1].toFloat(),
             rootView.width - windowLocation[0].toFloat(), rootView.height - windowLocation[1].toFloat())
-        val barTop = h * 0.78f
+        val barTop = h * STRIP_TOP
         stripBar.set(glassScreen.left, barTop, glassScreen.right, glassScreen.bottom)
         val shown = artworkSelection()?.takeIf { it in systems } ?: systems[cursor]
         if (showHero) OrbitThemeArtwork.drawSystemsPanel(context, canvas, glassScreen, stripBar, theme, shown, heroInset = 0f, topEdge = true)
         if (stripFirst < 0) stripFirst = stripFirstFor(cursor, -1)
         // Keep the row and frame in step with the selection whenever nothing is sliding.
-        if (stripAnimation?.isRunning != true) {
+        if (!dragging && stripAnimation?.isRunning != true) {
             stripFirst = stripFirstFor(cursor, stripFirst)
             stripFramePos = (cursor - stripFirst).toFloat(); stripScroll = 0f
         }
@@ -849,17 +852,153 @@ class OrbitSystemsView(
         }
     }
 
+    /** A touch that began while rearranging does nothing; rearranging uses the controls. */
+    private var touchIgnored = false
+
+    /** The system whose tile in the bottom row is under the point, or null between and beyond tiles. */
+    private fun stripIndexAt(x: Float, y: Float): Int? {
+        if (stripFirst < 0) return null
+        // The same measurements as drawStrip.
+        val barTop = height * STRIP_TOP
+        val margin = width * 0.02f
+        val slot = (width - margin * 2) / stripColumns
+        val column = kotlin.math.floor((x - margin) / slot).toInt()
+        if (column !in 0 until minOf(stripColumns, systems.size)) return null
+        if (abs(x - (margin + slot * (column + 0.5f))) > slot * 0.47f) return null
+        if (abs(y - (barTop + height) / 2f) > (height - barTop) * 0.62f * 0.62f) return null
+        return (stripFirst + column).takeIf { it in systems.indices }
+    }
+
+    /**
+     * A tap opens a system only when it lands on that system's tile; anywhere else it does nothing. A drag can
+     * start anywhere and scrolls the systems under the finger, carrying on for a moment after a quick flick.
+     */
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) touchIgnored = moving
+        if (touchIgnored || moving) {
+            dragging = false
+            return true
+        }
         if (verticalScroll) return handleWheelTouch(event)
+        if (stripShown) return handleStripTouch(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> touchStart = event.x
             MotionEvent.ACTION_UP -> {
                 val delta = event.x - touchStart
                 if (abs(delta) > width * 0.07f) move(if (delta > 0) -1 else 1)
-                else performClick()
+                else if (TapTargets.hit(selectedLogoBounds.takeUnless { it.isEmpty }, event.x, event.y, height * 0.03f)) performClick()
             }
         }
         return true
+    }
+
+    private val stripSlot get() = width * 0.96f / stripColumns
+    private val stripScrolls get() = systems.size > stripColumns
+    private var lastTouchX = 0f
+    /** The row is still moving after a flick; touching it stops it rather than tapping a system. */
+    private var stripCoasting = false
+
+    private fun handleStripTouch(event: MotionEvent): Boolean {
+        val slot = stripSlot
+        if (slot <= 0f) return false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            wheelVelocity?.recycle()
+            wheelVelocity = VelocityTracker.obtain()
+        }
+        wheelVelocity?.addMovement(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                stopSideHold()
+                touchStart = event.x
+                lastTouchX = event.x
+                dragging = stripCoasting && stripAnimation?.isRunning == true
+                if (dragging) stripAnimation?.cancel()
+            }
+            MotionEvent.ACTION_MOVE -> if (stripFirst >= 0 && systems.size > 1 && (dragging || abs(event.x - touchStart) >= touchSlop)) {
+                if (!dragging) {
+                    // Take over from a slide still running, from exactly where it has got to.
+                    dragging = true
+                    stripAnimation?.cancel()
+                }
+                dragStrip((event.x - lastTouchX) / slot)
+                lastTouchX = event.x
+            }
+            MotionEvent.ACTION_UP -> {
+                if (dragging) {
+                    dragStrip((event.x - lastTouchX) / slot)
+                    val velocity = wheelVelocity?.let {
+                        it.computeCurrentVelocity(1000)
+                        it.xVelocity / slot
+                    } ?: 0f
+                    settleStrip(if (abs(velocity) >= 2f) velocity * 0.22f else 0f)
+                } else stripIndexAt(event.x, event.y)?.let { index ->
+                    if (index != cursor) move(index - cursor)
+                    performClick()
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> if (dragging) settleStrip(0f)
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            dragging = false
+            wheelVelocity?.recycle()
+            wheelVelocity = null
+        }
+        return true
+    }
+
+    /**
+     * Moves the row with the finger by [slots]. The selection rides along with its logo and stops at the edge,
+     * where the logos passing under it become selected in turn. A row that fits on screen can't scroll, so
+     * there the selection follows the finger instead.
+     */
+    private fun dragStrip(slots: Float) {
+        val lastSlot = minOf(stripColumns, systems.size) - 1f
+        val first = stripFirst - stripScroll
+        if (!stripScrolls) {
+            placeStrip(first, (stripFramePos + slots).coerceIn(0f, lastSlot))
+            return
+        }
+        val target = (first - slots).coerceIn(0f, (systems.size - stripColumns).toFloat())
+        placeStrip(target, (stripFramePos + first - target).coerceIn(0f, lastSlot))
+    }
+
+    /** Puts the row's first slot at [first] and the selection at slot [frame]; both may be between slots. */
+    private fun placeStrip(first: Float, frame: Float) {
+        stripFirst = first.roundToInt()
+        stripScroll = stripFirst - first
+        stripFramePos = frame
+        val index = (first + frame).roundToInt().coerceIn(systems.indices)
+        if (index != cursor) {
+            cursor = index
+            updateSelection()
+        } else invalidate()
+    }
+
+    /** Comes to rest with logos square in their slots, [coast] slots further on in the finger's direction. */
+    private fun settleStrip(coast: Float) {
+        val lastSlot = minOf(stripColumns, systems.size) - 1
+        val fromFirst = stripFirst - stripScroll
+        val fromFrame = stripFramePos
+        val toFirst: Int
+        val toFrame: Int
+        if (stripScrolls) {
+            toFirst = (fromFirst - coast.coerceIn(-12f, 12f)).roundToInt().coerceIn(0, systems.size - stripColumns)
+            toFrame = (fromFrame + fromFirst - toFirst).coerceIn(0f, lastSlot.toFloat()).roundToInt()
+        } else {
+            toFirst = fromFirst.roundToInt()
+            toFrame = (fromFrame + coast.coerceIn(-2f, 2f)).coerceIn(0f, lastSlot.toFloat()).roundToInt()
+        }
+        stripAnimation?.cancel()
+        stripCoasting = coast != 0f
+        stripAnimation = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = (150f + 55f * maxOf(abs(toFirst - fromFirst), abs(toFrame - fromFrame))).toLong().coerceAtMost(700L)
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                placeStrip(fromFirst + (toFirst - fromFirst) * t, fromFrame + (toFrame - fromFrame) * t)
+            }
+            start()
+        }
     }
 
     private fun handleWheelTouch(event: MotionEvent): Boolean {
@@ -891,20 +1030,18 @@ class OrbitSystemsView(
                         it.computeCurrentVelocity(1000)
                         -it.yVelocity / spacing
                     } ?: 0f
-                    val coast = if (abs(velocity) >= 3f) (velocity * 0.11f).coerceIn(-4f, 4f) else 0f
-                    animateWheel((wheelOffset + coast).roundToInt() - wheelOffset, if (coast == 0f) 150L else 240L)
-                } else if (event.x <= width * wheelRight && event.y in height * wheelTop..height * 0.86f) {
+                    val coast = if (abs(velocity) >= 3f) (velocity * 0.2f).coerceIn(-12f, 12f) else 0f
+                    animateWheel((wheelOffset + coast).roundToInt() - wheelOffset, (150f + 45f * abs(coast)).toLong())
+                } else if (wheelWindow.contains(event.x, event.y)) {
                     val step = ((event.y - wheelCentre) / spacing + wheelOffset).roundToInt()
                     val first = -minOf(3, (systems.size - 1) / 2)
                     val last = minOf(3, systems.size / 2)
-                    if (step == 0) performClick()
-                    else if (step in first..last) {
-                        animateWheel(step - wheelOffset)
+                    if (step in first..last) {
+                        wheelOffset = 0f
+                        if (step != 0) move(step)
+                        performClick()
                     } else animateWheel(-wheelOffset)
-                } else {
-                    if (event.x > width * wheelRight || (portrait && event.y < height * wheelTop)) performClick()
-                    animateWheel(-wheelOffset)
-                }
+                } else animateWheel(-wheelOffset)
             }
             MotionEvent.ACTION_CANCEL -> animateWheel(-wheelOffset)
         }

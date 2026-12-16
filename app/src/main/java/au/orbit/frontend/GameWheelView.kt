@@ -61,6 +61,7 @@ internal class GameWheelView(
     }
     private val snap = LinearSnapHelper()
     private val scrollEase = PathInterpolator(0.22f, 0.12f, 0.25f, 1f)
+    private val coastEase = android.view.animation.DecelerateInterpolator(1.8f)
     private var itemExtent = 0
     private var cursor = initial.coerceIn(games.indices)
     private var touchScrolling = false
@@ -86,6 +87,13 @@ internal class GameWheelView(
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    /** True when a point in [cell] is on its artwork, or on its title while it has no artwork. */
+    private fun touchesArtwork(cell: FrameLayout, x: Float, y: Float): Boolean {
+        val target = (cell.getChildAt(1) as? android.widget.ImageView)?.let(TapTargets::picture)
+            ?: TapTargets.words(cell.getChildAt(0) as TextView)
+        return TapTargets.hit(target, x, y, dp(8).toFloat())
+    }
 
     init {
         layoutManager = layout
@@ -129,6 +137,15 @@ internal class GameWheelView(
                 }
                 val cell = FrameLayout(context).apply {
                     addView(label, FrameLayout.LayoutParams(-1, -1))
+                    // A distant camera keeps Cover flow's turned games from stretching at the edges.
+                    cameraDistance = 9000 * resources.displayMetrics.density
+                }
+                // Cells are larger than their artwork. A tap beside the artwork is taken here so it doesn't
+                // open or select the game; dragging still reaches the wheel.
+                var onArtwork = true
+                cell.setOnTouchListener { _, event ->
+                    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) onArtwork = touchesArtwork(cell, event.x, event.y)
+                    !onArtwork
                 }
                 return object : ViewHolder(cell) {}.apply {
                     cell.setOnClickListener {
@@ -354,7 +371,7 @@ internal class GameWheelView(
 
     private val axisDirection get() = if (!vertical && layoutDirection == LAYOUT_DIRECTION_RTL) -1 else 1
 
-    private fun center(target: Int) {
+    private fun center(target: Int, coast: Boolean = false) {
         val anchor = snap.findSnapView(layout)
         val anchorPosition = anchor?.let(layout::getPosition) ?: NO_POSITION
         if (anchor == null || anchorPosition == NO_POSITION || itemExtent <= 0) {
@@ -374,13 +391,23 @@ internal class GameWheelView(
         }
         stepInFlight = true
         setMoving(true)
-        val duration = (abs(delta) * 185f / itemExtent).toInt().coerceIn(90, 280)
-        smoothScrollBy(if (vertical) 0 else delta, if (vertical) delta else 0, scrollEase, duration)
+        val duration = if (coast) (220f + abs(delta) * 60f / itemExtent).toInt().coerceAtMost(900)
+            else (abs(delta) * 185f / itemExtent).toInt().coerceIn(90, 280)
+        smoothScrollBy(if (vertical) 0 else delta, if (vertical) delta else 0, if (coast) coastEase else scrollEase, duration)
     }
 
-    // Touch movement selects the item passing through the center. Release settles
-    // on that item instead of flinging past several games.
-    override fun fling(velocityX: Int, velocityY: Int) = false
+    // Touch movement selects the item passing through the center. A slow release settles on
+    // that item; a quick flick carries on past a few more games, further the faster it is.
+    override fun fling(velocityX: Int, velocityY: Int): Boolean {
+        if (itemExtent <= 0) return false
+        val speed = (if (vertical) velocityY else velocityX).toFloat() / itemExtent * axisDirection
+        if (abs(speed) < 4f) return false
+        val target = (cursor + (speed * 0.22f).coerceIn(-14f, 14f)).roundToInt().coerceIn(games.indices)
+        if (target == cursor) return false
+        touchScrolling = false
+        center(target, coast = true)
+        return true
+    }
 
     private fun stepController(step: Int, repeat: Boolean) {
         val pending = controllerTarget

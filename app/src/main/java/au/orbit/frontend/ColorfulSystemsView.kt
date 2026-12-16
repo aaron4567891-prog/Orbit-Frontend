@@ -30,6 +30,8 @@ class ColorfulSystemsView(
     private val handler=Handler(Looper.getMainLooper())
     @Volatile private var ticket=0
     private var touchX=0f
+    private var systemImage:ImageView?=null
+    private var systemName:TextView?=null
     init {
         isFocusableInTouchMode=true;defaultFocusHighlightEnabled=false;isClickable=true
         descendantFocusability=FOCUS_BLOCK_DESCENDANTS
@@ -80,6 +82,7 @@ class ColorfulSystemsView(
                 typeface=EsDeTheme.font(context,theme.property("system",name,"fontPath","_inc/fonts/Gilroy-Regular.ttf"))
             }
             frame.place(label,theme,"system",name,defaultRect,theme.property("system",name,"fontSize").toFloatOrNull() ?: defaultFont)
+            if(name=="system-name")systemName=label
         }
         text("system-label",listOf(theme.variable("systemManufacturer"),theme.variable("systemReleaseYear"),theme.variable("systemHardwareType")).filter(String::isNotBlank).joinToString(" / "),"0.046875 0.0833 0.3073 0.032",0.0315f)
         text("system-name",theme.variable("systemName",spec.title),"0.046875 0.125 0.3073 0.2",0.075f)
@@ -88,14 +91,23 @@ class ColorfulSystemsView(
         val image=ImageView(context).apply { scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription=spec.title }
         frame.place(image,theme,"system","system-carousel","0.401 0 0.599 1")
         image.setImageBitmap(bitmap)
+        systemImage=image
         addView(frame,LayoutParams(-1,-1))
         removeView(previous)
     }
 
+    /** Taps open the system only on its picture or name; a swipe moves to the next one. */
     override fun onTouchEvent(event:MotionEvent):Boolean {
         when(event.action) {
             MotionEvent.ACTION_DOWN -> { touchX=event.x;return true }
-            MotionEvent.ACTION_UP -> { val delta=event.x-touchX;if(kotlin.math.abs(delta)>width*0.07f)move(if(delta>0)-1 else 1)else performClick();return true }
+            MotionEvent.ACTION_UP -> {
+                val delta=event.x-touchX
+                val slop=8*resources.displayMetrics.density
+                if(kotlin.math.abs(delta)>width*0.07f)move(if(delta>0)-1 else 1)
+                else if(TapTargets.hit(systemImage?.let(TapTargets::picture),event.x,event.y,slop) ||
+                    TapTargets.hit(systemName?.let(TapTargets::words),event.x,event.y,slop))performClick()
+                return true
+            }
         }
         return true
     }

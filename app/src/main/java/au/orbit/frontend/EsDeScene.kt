@@ -289,6 +289,24 @@ class EsDeScene(private val activity:Activity,private val entry:ImportedThemes.E
             else -> field(key).ifBlank { p["defaultValue"].orEmpty().replace(":space:"," ") }
         }
     }
+    /** The position of the system drawn at a point, where [selected] is the current one; null on empty space or background. */
+    fun systemAt(x:Float,y:Float,selected:Int):Int? {
+        val slop=8*resources.displayMetrics.density
+        fun hit(view:View?):Boolean=when(view) {
+            is ImageView -> TapTargets.hit(TapTargets.picture(view),x,y,slop)
+            is TextView -> TapTargets.hit(TapTargets.words(view),x,y,slop)
+            is FrameLayout -> view.visibility==View.VISIBLE && x>=view.left && x<view.right && y>=view.top && y<view.bottom
+            else -> false
+        }
+        // The selected logo is usually the largest and overlaps its neighbours, so it is checked first.
+        val logos=elements.keys.mapNotNull { name -> name.substringAfterLast("-orbit-","").toIntOrNull()?.let { it to elements[name] } }
+        if(logos.isNotEmpty())return logos.sortedBy { kotlin.math.abs(it.first-selected) }.firstOrNull { hit(it.second) }?.first
+        val choosers=items.filter { it.type in setOf("grid","textlist","carousel") }.mapNotNull { elements[it.name] }+listOfNotNull(elements["orbitFallback"])
+        // A theme without a system list still shows the system as pictures and names.
+        val targets=choosers.ifEmpty { items.filter { it.type in setOf("image","text") && "background" !in it.name.lowercase() &&
+            it.props["size"]?.trim()!="1 1" }.mapNotNull { elements[it.name] } }
+        return selected.takeIf { targets.any(::hit) }
+    }
     fun textListProperties()=items.firstOrNull { it.type in setOf("textlist","grid","carousel") }?.props.orEmpty()
     fun pause() { paused=true;videos.values.forEach { it.stop() } }
     fun destroy() { ticket++;pause();worker.shutdownNow() }
@@ -312,7 +330,11 @@ class ImportedSystemsView(activity:Activity,entry:ImportedThemes.Entry,private v
     }
     override fun onTouchEvent(event:android.view.MotionEvent):Boolean {
         if(event.action==android.view.MotionEvent.ACTION_DOWN)touchX=event.x
-        if(event.action==android.view.MotionEvent.ACTION_UP) { if(kotlin.math.abs(event.x-touchX)>width*0.07f) { cursor=(cursor+(if(event.x>touchX)-1 else 1)+systems.size)%systems.size;update() } else performClick() }
+        if(event.action==android.view.MotionEvent.ACTION_UP) {
+            if(kotlin.math.abs(event.x-touchX)>width*0.07f) { cursor=(cursor+(if(event.x>touchX)-1 else 1)+systems.size)%systems.size;update() }
+            // A tap opens a system only when it lands on that system.
+            else scene.systemAt(event.x,event.y,cursor)?.let { index -> if(index!=cursor) { cursor=index;update() };performClick() }
+        }
         return true
     }
     fun destroy()=scene.destroy()

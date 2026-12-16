@@ -1664,6 +1664,14 @@ open class MainActivity : Activity() {
                 addView(panel.view, LinearLayout.LayoutParams(-1, 0, 1f - wheelShare))
                 addView(wheel, LinearLayout.LayoutParams(-1, 0, wheelShare))
             }
+            // A drag that starts beside the wheel, on the game's artwork, scrolls the wheel too. Taps there do nothing.
+            setOnTouchListener { _, event ->
+                val forwarded = MotionEvent.obtain(event)
+                forwarded.offsetLocation(-wheel.left.toFloat(), -wheel.top.toFloat())
+                wheel.onTouchEvent(forwarded)
+                forwarded.recycle()
+                true
+            }
         }
         if (panel != null) {
             gameMediaRoot = root

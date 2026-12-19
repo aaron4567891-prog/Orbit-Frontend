@@ -150,7 +150,7 @@ open class MainActivity : Activity() {
     private var activeTab = 0
     private data class PageDestination(val tab:Int,val library:Boolean=false)
     private val pageHistory=mutableListOf<PageDestination>()
-    private val settingsCategories = listOf("General", "Customisation")
+    private val settingsCategories = listOf("Library", "Appearance", "Artwork & media", "System")
     private var appsPanel: AppsPanel? = null
     private var scraperSettingsPanel:ScraperSettingsPanel?=null
     private var screenHost: FrameLayout? = null
@@ -327,7 +327,7 @@ open class MainActivity : Activity() {
         val host = screenHost ?: FrameLayout(this).also { content ->
             screenHost=content
             val shell=FrameLayout(this).apply {
-                setBackgroundColor(Color.rgb(12,17,25))
+                setBackgroundColor(OrbitPalette.window)
                 val backdrop=FrameLayout(this@MainActivity)
                 themeBackdropHost=backdrop
                 addView(backdrop,FrameLayout.LayoutParams(-1,-1))
@@ -826,6 +826,7 @@ open class MainActivity : Activity() {
     private var gameCursor = 0
     private fun moveGameCursor(position: Int) {
         if (library) activeGameWheel()?.let { it.select(position, animate = false); return }
+        if (library) deckLibrary?.let { if (games.isNotEmpty()) { gameCursor = position.coerceIn(games.indices); it.jumpTo(gameCursor) }; return }
         if(library)activeSplitGrid()?.let { it.selectLibrary(position);return }
         val list = gameList ?: return
         if (list.count == 0) return
@@ -865,7 +866,124 @@ open class MainActivity : Activity() {
         openDrawerSection("RetroAchievements")
     }
 
-    private fun openSystem(index: Int) {
+    /** Opens a system's game list; with [page], on that game's page in the console look's library. */
+    /** A film or television service the Theatre always offers: its app's package, and its site for when that is not installed. */
+    private class TheatreService(val name: String, val packages: Set<String>, val site: String, val color: Int)
+    private val theatreServices = listOf(
+        TheatreService("Disney+", setOf("com.disney.disneyplus"), "https://www.disneyplus.com", Color.WHITE),
+        TheatreService("Plex", setOf("com.plexapp.android"), "https://app.plex.tv", Color.rgb(229, 160, 13)),
+        TheatreService("Pluto TV", setOf("tv.pluto.android"), "https://pluto.tv", Color.rgb(255, 242, 0)),
+        TheatreService("Tubi", setOf("com.tubitv"), "https://tubitv.com", Color.rgb(123, 44, 255)),
+        TheatreService("YouTube", setOf("com.google.android.youtube", "com.google.android.youtube.tv"), "https://www.youtube.com", Color.rgb(255, 0, 0)))
+
+    /**
+     * What the Theatre holds, by name: the services above (the app when installed, otherwise its site) and
+     * any other installed app Android marks as a video app.
+     */
+    private fun theatreApps(): List<GlowTheatreView.App> {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val installed = runCatching { packageManager.queryIntentActivities(launcher, 0) }.getOrDefault(emptyList())
+            .filter { it.activityInfo.packageName != packageName }
+        fun app(info: android.content.pm.ResolveInfo, name: String = info.loadLabel(packageManager).toString()): GlowTheatreView.App {
+            val component = android.content.ComponentName(info.activityInfo.packageName, info.activityInfo.name)
+            return GlowTheatreView.App(name, runCatching { info.loadIcon(packageManager) }.getOrNull(), Color.WHITE) { AppDock.launchApp(this, component) }
+        }
+        val known = theatreServices.flatMap { it.packages }.toSet()
+        val services = theatreServices.map { service ->
+            installed.firstOrNull { it.activityInfo.packageName in service.packages }?.let { app(it, service.name) }
+                ?: GlowTheatreView.App(service.name, null, service.color) {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(service.site))) }
+                        .onFailure { Toast.makeText(this, "Nothing on this device can open ${service.name}.", Toast.LENGTH_SHORT).show() }
+                }
+        }
+        val others = installed.filter {
+            it.activityInfo.packageName !in known && it.activityInfo.applicationInfo.category == android.content.pm.ApplicationInfo.CATEGORY_VIDEO
+        }.map { app(it) }
+        return (services + others).sortedBy { it.name.lowercase() }
+    }
+
+    /** The glow look's Theatre, over the whole screen as a tab of the library. The shoulders move to the tabs beside it. */
+    private fun showTheatre() {
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+        val tabs = listOf("All Games", "Theatre") + populated.map { it.title }
+        val view = GlowTheatreView(this, OrbitThemes.current(), theatreApps(), tabs, 1, close = { dialog.dismiss() }) { step ->
+            dialog.dismiss()
+            if (step < 0) openAllGames()
+            else populated.firstOrNull()?.let { systems.indexOf(it) }?.takeIf { it >= 0 }?.let { focusedSystemIndex = it; openSystem(it) }
+        }
+        dialog.setContentView(view)
+        dialog.setOnKeyListener { _, _, event -> view.handle(event) }
+        dialog.window?.apply {
+            setBackgroundDrawable(GlowBackdrop(OrbitThemes.current()))
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            setWindowAnimations(0)
+            addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
+        dialog.show()
+        if (android.os.Build.VERSION.SDK_INT >= 30) dialog.window?.apply {
+            setDecorFitsSystemWindows(false)
+            insetsController?.let {
+                it.hide(WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        }
+        view.requestFocus()
+    }
+
+    /**
+     * The glow look's Settings tiles, named as on the front end it follows, each with the Orbit section it opens.
+     * The ones with no section have no settings in Orbit.
+     */
+    private val glowSettings = listOf(
+        "General" to "Appearance", "Libraries" to "Library", "Performance" to "Emulators", "Controller" to null,
+        "Integrations" to "Scraping", "PC Game Streaming" to null, "Updates & Support" to "System")
+
+    /** A small panel with a title and a line of text; A or B closes it. */
+    private fun showNotice(title: String, body: String) {
+        val dialog = android.app.Dialog(this).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+        dialog.setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(20), dp(24), dp(20))
+            addView(text(title, 22f).apply { typeface = Typeface.DEFAULT_BOLD })
+            addView(text(body, 15f, OrbitPalette.muted))
+        })
+        dialog.setOnKeyListener { _, key, event ->
+            if (key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_BUTTON_B) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) dialog.dismiss()
+                true
+            } else false
+        }
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(GradientDrawable().apply { setColor(OrbitPalette.panel); cornerRadius = dp(16).toFloat() })
+            setLayout((resources.displayMetrics.widthPixels * 0.4f).toInt(), WindowManager.LayoutParams.WRAP_CONTENT)
+        }
+    }
+
+    /** Search across every system's games; a match opens as it would from Home. */
+    private fun showGameSearch() {
+        val entries = populated.flatMap { spec -> pages[spec.id]?.games.orEmpty().map { spec to it } }
+        if (entries.isEmpty()) return
+        GameSearch.show(this, entries) { spec, game ->
+            val index = systems.indexOf(spec)
+            if (DeckStyle.active(OrbitThemes.current()) && index >= 0) openSystem(index, game) else chooseEmulator(game, spec = spec)
+        }
+    }
+
+    /** The glow look's list of every system's games is showing, rather than one system's. */
+    private var allGames = false
+    private var allGamesCursor = 0
+
+    /** Opens the library on the list of every system's games. */
+    private fun openAllGames() {
+        val first = populated.firstOrNull { pages[it.id] != null } ?: return
+        allGamesCursor = 0
+        openSystem(systems.indexOf(first), all = true)
+    }
+
+    private fun openSystem(index: Int, page: Game? = null, all: Boolean = false) {
+        allGames = all
+        deckPageOpen = false
         // Opening a game list from Systems: hold game videos until the game artwork is showing.
         if (!library) GameVideoGate.hold()
         rememberPage(PageDestination(0,true))
@@ -873,6 +991,7 @@ open class MainActivity : Activity() {
         gameCursor = 0
         val cached = pages[system.id]
         if (cached == null) { scan(); return }
+        if (page != null) cached.games.indexOfFirst { it.uri == page.uri }.takeIf { it >= 0 }?.let { gameCursor = it; deckPageOpen = true }
         generation++; scanning = false; games = cached.games
         error = cached.errors.takeIf { it.isNotEmpty() }?.let { "${games.size} games · ${it.size} folder errors. Check ROM library settings." }
         render()
@@ -897,6 +1016,19 @@ open class MainActivity : Activity() {
     }
 
     private fun switchGameListSystem(step: Int) {
+        // The glow look's library has the list of every game as its first tab, before the systems.
+        if (deckLibrary != null && OrbitPalette.glass && populated.isNotEmpty()) {
+            val current = populated.indexOf(system)
+            // The tabs run All Games, Theatre, then the systems, and wrap round.
+            if (allGames) {
+                if (step > 0) { showTheatre(); return }
+                val target = systems.indexOf(populated.last())
+                if (target >= 0) { focusedSystemIndex = target; openSystem(target) }
+                return
+            }
+            if (step < 0 && current == 0) { showTheatre(); return }
+            if (step > 0 && current == populated.lastIndex) { openAllGames(); return }
+        }
         if (populated.size < 2) return
         val current = populated.indexOf(system)
         val next = if (current < 0) {
@@ -905,6 +1037,7 @@ open class MainActivity : Activity() {
         val index = systems.indexOf(next)
         if (index < 0 || index == selected) return
         activeGameWheel()?.endMotion()
+        deckPageOpen = false
         focusedSystemIndex = index
         val animation = systemSwitchAnimation()
         val direction = systemSwitchDirection()
@@ -965,11 +1098,12 @@ open class MainActivity : Activity() {
     private var startupFinished = false
     private var startupNotice: String? = null
     private lateinit var startupStatus: TextView
-    private lateinit var startupProgress: ProgressBar
+    private lateinit var startupProgress: ProgressLine
     private val system get() = systems[selected]
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+        ScraperMediaTypes.enableBoxArt3DOnce(this)
         showingCompanion=state?.getBoolean("companionRole") ?: intent.getBooleanExtra("companionRole",this is CompanionActivity)
         if(intent.getBooleanExtra("startLibrary",false)) {
             intent.removeExtra("startLibrary")
@@ -988,20 +1122,30 @@ open class MainActivity : Activity() {
         val startupBegan=android.os.SystemClock.elapsedRealtime()
         val restoreGameList = state?.getBoolean("library") == true
         startupFinished = state?.getBoolean("startupFinished") ?: false
-        val loading = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(dp(48), dp(24), dp(48), dp(24)); setBackgroundColor(Color.rgb(12, 17, 25))
+        // The logo, a slim progress line and one line saying what is happening.
+        val loading = FrameLayout(this).apply { setBackgroundColor(OrbitPalette.window) }
+        val centre = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        centre.addView(OrbitLogoView(this, blue), LinearLayout.LayoutParams(dp(120), dp(120)))
+        centre.addView(text("ORBIT", 26f).apply {
+            typeface = Typeface.DEFAULT_BOLD; letterSpacing = 0.5f; gravity = Gravity.CENTER
+            // Letter spacing also follows the last letter; pad the left so the word stays centred.
+            setPadding(dp(13), dp(10), 0, 0)
+        })
+        startupProgress = ProgressLine(this, blue)
+        centre.addView(startupProgress, LinearLayout.LayoutParams(dp(240), dp(3)).apply { topMargin = dp(28) })
+        startupStatus = text("Preparing systems and your data folder…", 13f, muted).apply {
+            gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        loading.addView(text("◉  ORBIT", 32f, blue))
-        loading.addView(text("Scanning game directories", 22f))
-        startupStatus = text("Preparing systems and your data folder…", 16f, muted)
-        loading.addView(startupStatus)
-        startupProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
-        loading.addView(startupProgress, LinearLayout.LayoutParams(-1, dp(24)))
+        centre.addView(startupStatus, LinearLayout.LayoutParams(dp(420), -2).apply { topMargin = dp(10) })
+        loading.addView(centre, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        // Scan results go to the status line; these two are no longer shown as a list.
         val foundCount=text("",18f)
-        val foundSystems=text("",14f,muted).apply { maxLines=5 }
-        loading.addView(foundCount);loading.addView(foundSystems)
-        loading.addView(button("Skip scan") { skipStartup.set(true); startupStatus.text = "Opening saved library…" })
+        val foundSystems=text("",14f,muted)
+        loading.addView(text("B  Skip scan", 13f, muted).apply {
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            isClickable = true
+            setOnClickListener { skipStartup.set(true); startupStatus.text = "Opening saved library…" }
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(18) })
         present(loading)
         worker.execute {
             var scannedOnStartup=false
@@ -1164,6 +1308,7 @@ open class MainActivity : Activity() {
             DualScreenCoordinator.companionResumed(this)
             return
         }
+        finishPlaySession()
         updateSystemsMusic()
         refreshLibraryDock()
         if(ready && activeTab==1)appsPanel?.resume()
@@ -1171,6 +1316,11 @@ open class MainActivity : Activity() {
             artworkPanel?.show(system,games.getOrNull(gameCursor),true)
             importedScene?.showGame(games.getOrNull(gameCursor),true)
         }
+    }
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        // A game on the other screen leaves Orbit resumed; coming back to the front is the return from it.
+        if (isTopResumedActivity && !showingCompanion) finishPlaySession()
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -1201,12 +1351,18 @@ open class MainActivity : Activity() {
         text = value; textSize = size; setTextColor(color); setPadding(0, dp(5), 0, dp(5))
     }
     private fun surface(color: Int, stroke: Int = Color.TRANSPARENT) = GradientDrawable().apply { setColor(color); cornerRadius = dp(18).toFloat(); setStroke(dp(1), stroke) }
+    /** A menu button: outlined, or filled when focused in the console look. */
+    private fun buttonSurface(focused: Boolean) = if (OrbitPalette.glass)
+        GradientDrawable().apply { OrbitPalette.glassRow(this, focused, resources.displayMetrics.density) }
+        else if (OrbitPalette.filledRows)
+        GradientDrawable().apply { setColor(if (focused) OrbitPalette.rowFill else OrbitPalette.row); cornerRadius = dp(3).toFloat() }
+        else surface(Color.TRANSPARENT, if (focused) blue else OrbitPalette.outline)
     private fun button(label: String, action: () -> Unit) = Button(this).apply {
         defaultFocusHighlightEnabled = false
         backgroundTintList = null
         text = label; isAllCaps = false; setTextColor(Color.WHITE); textSize = 14f
-        background = surface(Color.TRANSPARENT, Color.rgb(38,49,65)); setPadding(dp(16), dp(8), dp(16), dp(8))
-        setOnFocusChangeListener { v, focus -> v.background = surface(Color.TRANSPARENT, if (focus) blue else Color.rgb(38,49,65)) }
+        background = buttonSurface(false); setPadding(dp(16), dp(8), dp(16), dp(8))
+        setOnFocusChangeListener { v, focus -> v.background = buttonSurface(focus) }
         setOnClickListener { action() }
     }
     private fun LinearLayout.addButton(label: String, action: () -> Unit) { addView(button(label, action), LinearLayout.LayoutParams(-2, dp(52)).apply { setMargins(0, 0, dp(10), 0) }) }
@@ -1220,6 +1376,10 @@ open class MainActivity : Activity() {
         if (activeTab == 3) { renderThemesPage();return }
         if (activeTab == 2 || activeTab==4) { renderSettingsPage(); return }
         nativeSystems=null
+        homeView=null
+        glowHome=null
+        deckLibrary=null
+        gameInfoLine=null
         if(!library)preloadKey=null
         importedScene?.destroy();importedScene=null
         importedSystems?.destroy();importedSystems=null
@@ -1235,15 +1395,24 @@ open class MainActivity : Activity() {
         val visibleSystems = browsingSystems
         val focusedPosition = visibleSystems.indexOf(focusedBrowseSystem).coerceAtLeast(0)
         val gameView = gameAppearance()
+        if (library && !scanning && games.isNotEmpty() && DeckStyle.active(nativeTheme)) {
+            renderDeckLibrary(nativeTheme)
+            return
+        }
         if (library && !scanning && games.isNotEmpty() && gameView != GameAppearance.THEME_DEFAULT) {
             renderGameWheel(nativeTheme, gameView, splitDisplays)
             return
         }
         val appearance = systemsAppearance()
+        if (!library && appearance == SystemsAppearance.HOME && populated.isNotEmpty() && !scanning) {
+            renderHome(nativeTheme)
+            return
+        }
         val useTileGrid = if (library) splitDisplays else when (appearance) {
             SystemsAppearance.THEME_DEFAULT -> splitDisplays
             SystemsAppearance.HORIZONTAL_VIEW, SystemsAppearance.VERTICAL_SCROLL -> false
             SystemsAppearance.VERTICAL_GRID, SystemsAppearance.HORIZONTAL_SCROLL -> true
+            SystemsAppearance.HOME -> false
         }
         if(useTileGrid && !scanning && populated.isNotEmpty() && (!library || games.isNotEmpty())) {
             renderSplitLibrary(nativeTheme)
@@ -1282,7 +1451,7 @@ open class MainActivity : Activity() {
         val colorful = externalTheme==null && EsDeTheme.enabled(this)
         if (colorful && !library && populated.isNotEmpty() && !scanning) {
             colorfulSystems?.destroy()
-            root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(12,17,25)) }
+            root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(OrbitPalette.window) }
             val view = ColorfulSystemsView(this,visibleSystems,focusedPosition,
                 { pages[it.id]?.games?.size ?: 0 }, { focusedSystemIndex=systems.indexOf(it);systemArtworkSelection.select(it, false);DualScreenCoordinator.refreshMedia() }, ::openBrowseSystem)
             colorfulSystems=view
@@ -1311,7 +1480,7 @@ open class MainActivity : Activity() {
         if (!library) body.addView(text("COLLECTION  /  CHOOSE A SYSTEM", 12f, muted))
         if (populated.isEmpty()) {
             body.addView(text(if (scanning) "Loading your collection…" else "No games found. Add your ROM folders and scan from ROM library.", 20f, muted))
-            body.addView(button("Settings") { openDrawerSection("General") })
+            body.addView(button("Settings") { openDrawerSection("Library") })
             return
         }
         if (!library) {
@@ -1323,7 +1492,7 @@ open class MainActivity : Activity() {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isFocusable = true; isFocusableInTouchMode = true; isClickable = true
                     defaultFocusHighlightEnabled = false
                     setPadding(dp(16), dp(12), dp(16), dp(12))
-                    background = surface(nativeTheme.surface, Color.rgb(38, 49, 65))
+                    background = surface(nativeTheme.surface, OrbitPalette.outline)
                     val artworkScreen=OrbitThemeArtwork.artworkScreen(this@MainActivity)
                     val showCardArt=if(showSystemHero)OrbitThemeArtwork.hasSystemHero(nativeTheme,spec.id,artworkScreen) ||
                         nativeTheme.systemImages[spec.id]?.containsKey(artworkScreen)==true
@@ -1359,7 +1528,7 @@ open class MainActivity : Activity() {
                     OrbitThemeArtwork.requestSystemLogo(this@MainActivity, nativeTheme, spec, ::bindLogo)
                     setOnFocusChangeListener { v, focused ->
                         if (focused) { tabFocus[0] = v; rail.reveal(v);focusSystem(spec) }
-                        v.background = surface(nativeTheme.surface, if (focused) blue else Color.rgb(38, 49, 65))
+                        v.background = surface(nativeTheme.surface, if (focused) blue else OrbitPalette.outline)
                     }
                     setOnClickListener { carouselPosition = rail.scrollX; openBrowseSystem(spec) }
                 }
@@ -1513,7 +1682,8 @@ open class MainActivity : Activity() {
         HORIZONTAL_VIEW("Horizontal view"),
         VERTICAL_SCROLL("Vertical scroll", savedName = "VERTICAL_WHEEL"),
         VERTICAL_GRID("Vertical grid", savedName = "VERTICAL_SCROLL"),
-        HORIZONTAL_SCROLL("Horizontal scroll")
+        HORIZONTAL_SCROLL("Horizontal scroll"),
+        HOME("Home")
     }
 
     private enum class GameAppearance(val label: String) {
@@ -1611,6 +1781,7 @@ open class MainActivity : Activity() {
         val media = gameWheelMedia()
         val artworkScale = gameWheelSize(media).scale
         lateinit var wheel: GameWheelView
+        val gameInfo = GameInfoLine(this, theme).also { gameInfoLine = it; entries.getOrNull(gameCursor)?.let { game -> it.show(spec, game) } }
         val showSelectedMedia = {
             if (activeTab == 0 && library && wheel.isShown && activeGameWheel() === wheel) {
                 val game = entries[gameCursor]
@@ -1638,6 +1809,7 @@ open class MainActivity : Activity() {
             prioritizeArtwork = gameLogos::prioritize,
             selected = { index ->
                 gameCursor = index
+                gameInfo.show(spec, entries[index])
                 wheel.removeCallbacks(showWheelBackground)
                 wheel.postOnAnimation(showWheelBackground)
             },
@@ -1649,6 +1821,9 @@ open class MainActivity : Activity() {
             settled = {
                 wheel.removeCallbacks(showWheelBackground)
                 showSelectedMedia()
+                entries.getOrNull(gameCursor)?.let { game ->
+                    lookUpAchievements(spec, game) { if (gameInfo.isShowing(spec, game)) gameInfo.refresh() }
+                }
             },
             open = { index -> chooseEmulator(entries[index]) }
         ).apply { tag = "orbit-game-wheel" }
@@ -1682,8 +1857,13 @@ open class MainActivity : Activity() {
         }
         // With background media the game view already sits in the media layer; the header goes on top of that.
         val surface = gameMediaSurface?.takeIf { root === gameMediaRoot }
-        if (surface != null) { addSystemHeader(surface, spec, theme); present(root) }
-        else present(withSystemHeader(root, spec, theme))
+        val page = surface ?: withSystemHeader(root, spec, theme) as FrameLayout
+        if (surface != null) addSystemHeader(surface, spec, theme)
+        // Time played and achievement progress for the selected game, in the top-right corner.
+        page.addView(gameInfo, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+            rightMargin = dp(20); topMargin = dp(18)
+        })
+        present(if (surface != null) root else page)
         tabFocus[6] = wheel
         if (startMenu?.isShowing != true) wheel.requestFocus()
         showSelectedMedia()
@@ -2110,6 +2290,11 @@ open class MainActivity : Activity() {
             runCatching {
                 EmulatorLaunchManager(this).launch(game, GameLaunchDisplay.display(this,spec,game,screenOverride), profile)
                 if(chosenProfile==null)emulatorRepository.select(spec,profile)
+                // A problem saving the list must not look like a failed launch.
+                runCatching { GameStats.startSession(this, spec, game) }
+                // Home opens on the game just played, which is now first in its row.
+                homeCursor = 0
+                runCatching { GameShortcuts.recordPlayed(this, spec, game) }.onSuccess { refreshShortcutTiles() }
             }
                 .onFailure { AlertDialog.Builder(this).setTitle("Unable to launch ${profile.name}").setMessage(it.message).setPositiveButton("OK", null).show() }
             return
@@ -2217,7 +2402,7 @@ open class MainActivity : Activity() {
         }
         updateSystemsMusic()
         if (activeTab == 0) {
-            val focus = if (library) activeGameWheel() ?: gameList ?: activeSplitGrid() else tabFocus[0]
+            val focus = if (library) activeGameWheel() ?: deckLibrary ?: gameList ?: activeSplitGrid() else tabFocus[0]
             focus?.requestFocus()
         }
         DualScreenCoordinator.refreshMedia()
@@ -2271,7 +2456,7 @@ open class MainActivity : Activity() {
         } else {
             val cursor=gameCursor
             render()
-            if(slot==6)(activeGameWheel() ?: gameList ?: activeSplitGrid())?.post { moveGameCursor(cursor) }
+            if(slot==6)(activeGameWheel() ?: deckLibrary ?: gameList ?: activeSplitGrid())?.post { moveGameCursor(cursor) }
         }
         if(closingMenu!=null) {
             val destination=screenHost ?: window.decorView
@@ -2297,6 +2482,8 @@ open class MainActivity : Activity() {
         gameLogos.cancelPreload()
         discardPreparedSplitGameView()
         nativeSystems=null
+        homeView=null
+        glowHome=null
         colorfulSystems?.destroy();colorfulSystems=null
         importedSystems?.destroy();importedSystems=null;importedScene?.destroy();importedScene=null
         for(slot in if(keepSettings)listOf(0,3,6) else listOf(0,2,6)) {
@@ -2358,7 +2545,88 @@ open class MainActivity : Activity() {
         if(!warmingTabs)gallery.initialFocus.post { if(activeTab==3)gallery.initialFocus.requestFocus() }
     }
     /** A link added below a single settings section, such as artwork for the focused system or game. */
-    private class SettingsLink(val title: String, val description: String, val section: String? = null, val open: () -> Unit)
+    private class SettingsLink(val title: String, val description: String, val section: String? = null,
+        /** When set, the row shows its value in a drop-down box and A opens the list over the row. */
+        val dropdown: Dropdown? = null, val open: () -> Unit = {})
+
+    /** A drop-down's choices, which one is chosen, and what choosing does. */
+    private class Dropdown(val items: List<String>, val selected: () -> Int, val choose: (Int) -> Unit)
+
+    /**
+     * Opens [dropdown]'s list over [row], the chosen item lying across the row's value box, as on the front end
+     * the glow look follows. Up and Down move, A chooses and B closes; [chosen] runs after a choice.
+     */
+    private fun showDropdown(row: View, dropdown: Dropdown, chosen: () -> Unit) {
+        val accent = OrbitThemes.current().accent
+        val itemHeight = dp(44)
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(245, 34, 30, 33)); cornerRadius = dp(10).toFloat()
+                setStroke(maxOf(1, dp(1)), Color.argb(60, 255, 255, 255))
+            }
+        }
+        val popup = android.widget.PopupWindow(list, dp(240), android.view.ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            elevation = dp(12).toFloat()
+            isOutsideTouchable = true
+        }
+        val current = dropdown.selected()
+        val items = dropdown.items.mapIndexed { index, label ->
+            object : TextView(this) {
+                private val bar = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+                override fun onDraw(canvas: android.graphics.Canvas) {
+                    super.onDraw(canvas)
+                    // The chosen item has a short bar of the accent colour at its left edge.
+                    if (index == current) {
+                        val half = height * 0.22f; val wide = dp(3).toFloat()
+                        canvas.drawRoundRect(dp(4).toFloat(), height / 2f - half, dp(4) + wide, height / 2f + half, wide, wide, bar)
+                    }
+                }
+            }.apply {
+                text = label; textSize = 16f; setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), 0, dp(12), 0)
+                isFocusable = true; isFocusableInTouchMode = true; isClickable = true
+                defaultFocusHighlightEnabled = false
+                fun paintState(focus: Boolean) {
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(6).toFloat()
+                        setColor(when { focus -> Color.argb(52, 255, 255, 255); index == current -> Color.argb(26, 255, 255, 255); else -> Color.TRANSPARENT })
+                    }
+                }
+                paintState(false)
+                setOnFocusChangeListener { _, focus -> paintState(focus) }
+                setOnClickListener {
+                    popup.dismiss()
+                    if (index != current) { dropdown.choose(index); chosen() }
+                }
+                setOnKeyListener { view, keyCode, event ->
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_BUTTON_A -> { if (event.action == KeyEvent.ACTION_UP) view.performClick(); true }
+                        KeyEvent.KEYCODE_BUTTON_B -> { if (event.action == KeyEvent.ACTION_UP) popup.dismiss(); true }
+                        // Left and Right stay in the list rather than leaving it.
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                        else -> false
+                    }
+                }
+            }.also { list.addView(it, LinearLayout.LayoutParams(-1, itemHeight)) }
+        }
+        // The list's right edge meets the row's, and the chosen item lies across the row's middle, kept on screen.
+        val at = IntArray(2).also(row::getLocationInWindow)
+        val screen = resources.displayMetrics.heightPixels
+        val total = items.size * itemHeight + dp(10)
+        val x = at[0] + row.width - dp(240) - dp(12)
+        val y = (at[1] + row.height / 2 - dp(5) - current.coerceAtLeast(0) * itemHeight - itemHeight / 2)
+            .coerceIn(dp(8), (screen - total - dp(8)).coerceAtLeast(dp(8)))
+        // The list takes focus, so it carries the full-screen flags too or Android's bars come back while it is open.
+        @Suppress("DEPRECATION")
+        list.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        popup.showAtLocation(row, Gravity.NO_GRAVITY, x, y)
+        (items.getOrNull(current) ?: items.firstOrNull())?.requestFocus()
+    }
 
     /**
      * [onlySection] shows one section on its own, without the category tabs, followed by [links].
@@ -2380,7 +2648,7 @@ open class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             if (topTabs) setPadding(dp(16), dp(8), dp(16), dp(8))
             else setPadding(dp(28), dp(12), dp(28), dp(12))
-            setBackgroundColor(Color.rgb(12, 17, 25))
+            setBackgroundColor(OrbitPalette.window)
         }
         if (scrapingPage) root.addView(text("Scraping", 24f).apply { typeface = Typeface.DEFAULT_BOLD })
         val categories = LinearLayout(this).apply { orientation = if (topTabs) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
@@ -2395,7 +2663,7 @@ open class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             if (topTabs) setPadding(dp(12), dp(6), dp(12), dp(8))
             else setPadding(dp(20), dp(10), dp(20), dp(16))
-            background = surface(Color.rgb(17, 25, 37))
+            background = surface(OrbitPalette.detail)
         }
         detailScroll.addView(detail)
         if (sidebar == null) {
@@ -2458,7 +2726,7 @@ open class MainActivity : Activity() {
             detailScroll.visibility = View.GONE
             val frame = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = surface(Color.rgb(17, 25, 37))
+                background = surface(OrbitPalette.detail)
                 if (showBack) {
                     addView(LinearLayout(this@MainActivity).apply {
                         gravity = Gravity.CENTER_VERTICAL
@@ -2500,7 +2768,7 @@ open class MainActivity : Activity() {
             if(popup==null) { if(!scrapingPage)settingsCategoryView = categoryButtons.getOrNull(index) else scrapingSidebar=categoryButtons.getOrNull(index) }
             if (previousCategory != index || optionRows.isEmpty()) {
                 categoryButtons.forEachIndexed { i, row ->
-                    row.background = surface(Color.TRANSPARENT, if (i == index) blue else Color.rgb(38,49,65))
+                    row.background = buttonSurface(i == index)
                 }
             }
             detail.removeAllViews()
@@ -2523,11 +2791,13 @@ open class MainActivity : Activity() {
                 })
             }
             var first: View? = null
+            var linksShown = false
             fun option(title: String, description: String, value: String = "", compact: Boolean = false,
                 action: () -> Unit): LinearLayout {
                 val row = object : LinearLayout(this) {
                     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                        if (topTabs && childCount == 2) {
+                        // The console look keeps each description under its title, as its settings do.
+                        if (topTabs && childCount == 2 && !OrbitPalette.filledRows) {
                             val wide = if (usesThorLayout) originalWideOptions
                                 else MeasureSpec.getSize(widthMeasureSpec) >= dp(620)
                             orientation = if (wide) HORIZONTAL else VERTICAL
@@ -2550,8 +2820,12 @@ open class MainActivity : Activity() {
                         minimumHeight = dp(if (compact) 44 else 48)
                         setPadding(dp(12), dp(4), dp(12), dp(4))
                     } else setPadding(dp(16), dp(10), dp(16), dp(10))
-                    background = surface(Color.TRANSPARENT, Color.rgb(38,49,65))
-                    val titleView = text(if (value.isBlank()) title else "$title  ·  $value", 16f)
+                    background = buttonSurface(false)
+                    val label = if (value.isBlank()) title else "$title  ·  $value"
+                    // The console look draws the value as a drop-down box or a switch at the row's right.
+                    val titleView = if (OrbitPalette.filledRows) DeckRowLabel(this@MainActivity).apply {
+                        text = label; textSize = 16f; setTextColor(Color.WHITE)
+                    } else text(label, 16f)
                     val descriptionView = description.takeIf { it.isNotBlank() }?.let { text(it, 12f, muted) }
                     if (topTabs) {
                         titleView.setPadding(0, 0, 0, 0)
@@ -2559,7 +2833,7 @@ open class MainActivity : Activity() {
                     }
                     addView(titleView, LinearLayout.LayoutParams(-1, -2))
                     descriptionView?.let { addView(it, LinearLayout.LayoutParams(-1, -2)) }
-                    setOnFocusChangeListener { v, focus -> v.background = surface(Color.TRANSPARENT, if (focus) blue else Color.rgb(38,49,65)) }
+                    setOnFocusChangeListener { v, focus -> v.background = buttonSurface(focus); titleView.invalidate() }
                     setOnClickListener { action() }
                 }
                 detail.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 2 else if (topTabs) 4 else 10) })
@@ -2698,14 +2972,61 @@ open class MainActivity : Activity() {
                 }
                 showChoices("Animations", parent, listOf(gameList), focused = focused)
             }
+            fun heading(title: String) = detail.addView(text(title, 18f).apply {
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(0, dp(if (optionRows.isEmpty()) 4 else 14), 0, dp(2))
+            })
+            /** What the top screen shows, and where media comes from. */
+            fun topScreenMediaOptions() {
+                screenMediaOptions(GameMediaSettingsPanel.options(this, mediaScreen, ::refreshGameMediaOptions).take(1))
+                val mediaTypesRow = optionRows.size
+                option("Media types", "Choose which media to show on the top screen.") {
+                    showCategory(index, enter = true,
+                        subpage = Subpage("Media types", returnToParent(mediaTypesRow, subpage), screenMediaTypes = true))
+                }
+                detail.addView(text("Media library", 21f).apply { typeface = Typeface.DEFAULT_BOLD })
+                val packsRow = optionRows.size
+                option("NeoAssets artwork packs","Browse downloadable system artwork packs.") {
+                    val parent = returnToParent(packsRow, subpage)
+                    val scraper = scraperPanel()
+                    showChoices("NeoAssets artwork packs", parent, emptyList(), "Loading packs…")
+                    scraper.loadPacks { result ->
+                        if (isCurrent(parent)) {
+                            result.onSuccess { packs ->
+                                val gallery = NeoAssetsPackGallery(this, packs, parent) { folder ->
+                                    showCategory(index, enter = true, subpage = Subpage("Scraping", parent))
+                                    scraper.downloadPack(folder)
+                                }
+                                embedPage(gallery.view, gallery::back, gallery.initialFocus, gallery::handle, "NeoAssets artwork packs")
+                            }.onFailure { showChoices("NeoAssets artwork packs", parent, emptyList(), it.message.orEmpty()) }
+                        }
+                    }
+                }
+                val transferRow = optionRows.size
+                option("Media transfer", "Copy or move media from NeoStation, your personal NeoStation build or ES-DE into Orbit.") {
+                    mediaTransferBack = returnToParent(transferRow, subpage)
+                    val panel = mediaTransferPanel ?: MediaTransferPanel(
+                        this, { populated }, { mediaTransferBack?.invoke() }, ::refreshTransferredMedia
+                    ) { picker -> startActivityForResult(picker, 151, popupLaunchOptions()) }.also { mediaTransferPanel = it }
+                    embedPage(panel.view, panel::back, panel.initialFocus)
+                }
+            }
             val section = subpage?.title ?: names[index]
             fun redrawSection() {
                 val focused = optionRows.indexOfFirst { it.hasFocus() }.takeIf { it >= 0 && subpage != null }
                 showCategory(index, enter = true, subpage = subpage, restoreOption = focused)
             }
+            /** A link's row; one with a drop-down shows its value in a box and opens its list over the row. */
+            fun linkOption(link: SettingsLink) {
+                val dropdown = link.dropdown
+                lateinit var row: LinearLayout
+                row = option(link.title, link.description, dropdown?.let { it.items.getOrNull(it.selected()) }.orEmpty()) {
+                    if (dropdown != null) showDropdown(row, dropdown) { redrawSection() } else link.open()
+                }
+            }
             fun artworkLinks() {
                 val imagesRow = optionRows.size
-                option("Artwork images", "Set backgrounds, hero images and system logos.") {
+                option("Hero image & system logos", "Set the hero image and choose or remove system logos and images.") {
                     showArtworkImages(returnToParent(imagesRow))
                 }
             }
@@ -2895,7 +3216,7 @@ open class MainActivity : Activity() {
                     }
                 }
                 returnFromSubpage = { showCategory(index, enter = true, restoreOption = romFoldersOption) }
-                option("Back", "Return to General.") { returnFromSubpage?.invoke() }
+                option("Back", "Return to Library.") { returnFromSubpage?.invoke() }
                 first = null
                 detail.addView(status)
                 val add = option("Add ROM folder", "Choose a global folder. Orbit will look for system folders inside it.") {
@@ -2957,38 +3278,46 @@ open class MainActivity : Activity() {
                             .onSuccess { DualScreenCoordinator.refreshBottomControls(); redrawSection() }
                             .onFailure(::showDataError)
                     }
-                } else {
+                }
+                "Library" -> {
+                    val romFoldersRow = optionRows.size
+                    option("ROM folders & scanner", "Add global ROM folders and scan your collection.") {
+                        showCategory(index, enter = true, romFoldersOption = romFoldersRow)
+                    }
+                    val startup = UserDataStore.int(this, "scanOnStartup", 1) != 0
+                    option("Scan on startup", "Refresh saved ROM folders when Orbit starts.", if (startup) "On" else "Off") {
+                        runCatching { UserDataStore.put(this, "settings", "scanOnStartup", if (startup) 0 else 1) }
+                            .onSuccess { redrawSection() }.onFailure { showDataError(it) }
+                    }
+                    val collectionsRow = optionRows.size
+                    option("Collections", "Browse and manage your custom game collections.") {
+                        showCategory(index, enter = true, subpage = Subpage("Collections", returnToParent(collectionsRow)))
+                    }
+                }
+                "System" -> {
+                    val displayRow = optionRows.size
+                    option("Display", "See screen sizes, set the refresh rate and choose where settings open.") {
+                        showCategory(index, enter = true, subpage = Subpage("Display", returnToParent(displayRow)))
+                    }
                     val statusHidden = UserDataStore.int(this, FrontendNavigationBar.HIDE_STATUS_BAR_KEY, 0) != 0
                     option("Status bar", "Show the clock, battery and Android icons on the top screen. Swipe down from the top to see them when hidden.",
                         if (statusHidden) "Hidden" else "Shown") {
                         runCatching { UserDataStore.put(this, "settings", FrontendNavigationBar.HIDE_STATUS_BAR_KEY, if (statusHidden) 0 else 1) }
                             .onSuccess { FrontendNavigationBar.apply(this); redrawSection() }.onFailure { showDataError(it) }
                     }
-                    val startup = UserDataStore.int(this, "scanOnStartup", 1) != 0
-                    option("Scan on startup", "Refresh saved ROM folders when Orbit starts.", if (startup) "On" else "Off") {
-                        runCatching { UserDataStore.put(this, "settings", "scanOnStartup", if (startup) 0 else 1) }
-                            .onSuccess { showCategory(0, true) }.onFailure { showDataError(it) }
+                    val dockEnabled = AppDock.enabled(this)
+                    option("App dock", "Show the app dock on the bottom screen.", if (dockEnabled) "On" else "Off") {
+                        runCatching { UserDataStore.put(this, "settings", "appDockEnabled", if (dockEnabled) 0 else 1) }
+                            .onSuccess { DualScreenCoordinator.refreshBottomControls(); redrawSection() }
+                            .onFailure(::showDataError)
                     }
                     val isHome = HomeRole.isDefault(this)
                     option("Default home app", "Use Orbit when you press Home. Android asks you to confirm.",
                         if (isHome) "Orbit" else "Not set") { if (!isHome) HomeRole.request(this) else startActivity(Intent(android.provider.Settings.ACTION_HOME_SETTINGS)) }
-                    option("Change user data folder", UserDataStore.accessError ?: "Move your Orbit settings and media to another folder. Now: ${UserDataStore.location(this)}") {
+                    option("User data folder", UserDataStore.accessError ?: "Move your Orbit settings and media to another folder. Now: ${UserDataStore.location(this)}") {
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
                             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                         ), 101, popupLaunchOptions())
-                    }
-                    UserDataStore.accessError?.let { detail.addView(text(it, 12f, muted)) }
-                    val romFoldersRow = optionRows.size
-                    option("ROM folders & scanner", "Add global ROM folders and scan your collection.") {
-                        showCategory(index, enter = true, romFoldersOption = romFoldersRow)
-                    }
-                    val collectionsRow = optionRows.size
-                    option("Collections", "Browse and manage your custom game collections.") {
-                        showCategory(index, enter = true, subpage = Subpage("Collections", returnToParent(collectionsRow)))
-                    }
-                    val displayRow = optionRows.size
-                    option("Display", "See screen sizes, set the refresh rate and choose where settings open.") {
-                        showCategory(index, enter = true, subpage = Subpage("Display", returnToParent(displayRow)))
                     }
                     option("Exit Orbit", "Close Orbit on both screens.") { exitOrbit() }
                 }
@@ -3035,9 +3364,9 @@ open class MainActivity : Activity() {
                     }
                     if (displays.isEmpty()) detail.addView(text("No displays detected.", 16f))
                 }
-                "Customisation" -> if (bottomOnly) {
-                    artworkLinks()
-                } else {
+                "Customisation" -> artworkLinks()
+                "Appearance" -> {
+                    heading("Theme")
                     val theme = OrbitThemes.current()
                     val themesRow = optionRows.size
                     option("Themes", "Open the theme gallery to preview, apply or create a theme.", theme.name) {
@@ -3049,13 +3378,28 @@ open class MainActivity : Activity() {
                     val musicOn = UserDataStore.int(this, "systemsMusic", 1) != 0
                     option("Background music", "Play music while browsing Systems.", if (musicOn) "On" else "Off") {
                         runCatching { UserDataStore.put(this, "settings", "systemsMusic", if (musicOn) 0 else 1) }
-                            .onSuccess { updateSystemsMusic(); showCategory(index, true) }.onFailure { showDataError(it) }
+                            .onSuccess { updateSystemsMusic(); redrawSection() }.onFailure { showDataError(it) }
                     }
+                    // Animations, with the page transition beside the others.
+                    links.forEach { link ->
+                        link.section?.let(::heading)
+                        linkOption(link)
+                    }
+                    linksShown = true
+                    val transitionRow = optionRows.size
+                    option("Opening a game list", "Choose the transition between Systems and a game list.",
+                        pageTransitionLabels[pageTransition(TransitionSettings.View.GAMES)]) {
+                        val choices = animationOptions(TransitionSettings.View.GAMES).map { option ->
+                            Choice(option.title, option.description, liveValue = option.value, choose = option.change)
+                        }
+                        showChoices("Opening a game list", returnToParent(transitionRow), choices)
+                    }
+                }
+                "Artwork & media" -> {
+                    heading("Theme artwork")
                     artworkLinks()
-                    val animationsRow = optionRows.size
-                    option("Animations", "Choose transitions and effects for the game list.") {
-                        showAnimations(returnToParent(animationsRow))
-                    }
+                    heading("Top screen")
+                    topScreenMediaOptions()
                 }
                 "Account" -> {
                     val providerPreferences=getSharedPreferences("scraper_credentials",0)
@@ -3132,48 +3476,11 @@ open class MainActivity : Activity() {
                                 showCategory(index, enter = true, subpage = Subpage(label, returnToParent(row)))
                             }
                         }
-                        val mediaRow = optionRows.size
-                        option("Media", "Manage top-screen media, artwork packs and media transfers.") {
-                            showCategory(index, enter = true, subpage = Subpage("Media", returnToParent(mediaRow)))
-                        }
                     }
                 }
                 "Media" -> if (bottomOnly) {
                     screenMediaOptions(GameMediaSettingsPanel.options(this, mediaScreen, ::refreshGameMediaOptions), compact = true)
-                } else {
-                    screenMediaOptions(GameMediaSettingsPanel.options(this, mediaScreen, ::refreshGameMediaOptions).take(1))
-                    val mediaTypesRow = optionRows.size
-                    option("Media types", "Choose which media to show on the top screen.") {
-                        showCategory(index, enter = true,
-                            subpage = Subpage("Media types", returnToParent(mediaTypesRow, subpage), screenMediaTypes = true))
-                    }
-                    detail.addView(text("Media library", 21f).apply { typeface = Typeface.DEFAULT_BOLD })
-                    val packsRow = optionRows.size
-                    option("NeoAssets artwork packs","Browse downloadable system artwork packs.") {
-                        val parent = returnToParent(packsRow, subpage)
-                        val scraper = scraperPanel()
-                        showChoices("NeoAssets artwork packs", parent, emptyList(), "Loading packs…")
-                        scraper.loadPacks { result ->
-                            if (isCurrent(parent)) {
-                                result.onSuccess { packs ->
-                                    val gallery = NeoAssetsPackGallery(this, packs, parent) { folder ->
-                                        showCategory(index, enter = true, subpage = Subpage("Scraping", parent))
-                                        scraper.downloadPack(folder)
-                                    }
-                                    embedPage(gallery.view, gallery::back, gallery.initialFocus, gallery::handle, "NeoAssets artwork packs")
-                                }.onFailure { showChoices("NeoAssets artwork packs", parent, emptyList(), it.message.orEmpty()) }
-                            }
-                        }
-                    }
-                    val transferRow = optionRows.size
-                    option("Media transfer", "Copy or move media from NeoStation, your personal NeoStation build or ES-DE into Orbit.") {
-                        mediaTransferBack = returnToParent(transferRow, subpage)
-                        val panel = mediaTransferPanel ?: MediaTransferPanel(
-                            this, { populated }, { mediaTransferBack?.invoke() }, ::refreshTransferredMedia
-                        ) { picker -> startActivityForResult(picker, 151, popupLaunchOptions()) }.also { mediaTransferPanel = it }
-                        embedPage(panel.view, panel::back, panel.initialFocus)
-                    }
-                }
+                } else topScreenMediaOptions()
                 "Media types" -> {
                     val preferences = getSharedPreferences("scraper_credentials", 0)
                     val categories = ScraperMediaTypes.categories
@@ -3259,7 +3566,7 @@ open class MainActivity : Activity() {
                                     return FrameLayout(this@MainActivity).apply {
                                         isFocusable=false
                                         layoutParams=AbsListView.LayoutParams(-1,dp(124));setPadding(dp(2),dp(2),dp(2),dp(2))
-                                        background=surface(Color.TRANSPARENT,Color.rgb(38,49,65))
+                                        background=surface(Color.TRANSPARENT,OrbitPalette.outline)
                                         addView(ImageView(this@MainActivity).apply {
                                             scaleType=if(usesThorLayout)ImageView.ScaleType.FIT_XY else ImageView.ScaleType.FIT_CENTER
                                             contentDescription="${spec.title} artwork"
@@ -3306,9 +3613,9 @@ open class MainActivity : Activity() {
                 }
 
             }
-            if (subpage == null && romFoldersOption == null) links.forEach { link ->
+            if (!linksShown && subpage == null && romFoldersOption == null) links.forEach { link ->
                 link.section?.let { detail.addView(text(it, 21f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(12), 0, 0) }) }
-                option(link.title, link.description) { link.open() }
+                linkOption(link)
             }
             detail.isFocusableInTouchMode = false
             detail.isFocusable = false
@@ -3520,10 +3827,16 @@ open class MainActivity : Activity() {
             when {
                 dialog != null -> dialog.dismiss()
                 tileMenu?.isOpen == true -> tileMenu.launch()
-                else -> showSettingsDrawer()
+                else -> startPressed()
             }
         }
         return true
+    }
+
+    /** Start opens the settings drawer. In the glow look it plays the game selected on Home, and does nothing elsewhere. */
+    private fun startPressed() {
+        if (!OrbitPalette.glass) { showSettingsDrawer(); return }
+        if (!library && activeTab == 0) glowHome?.takeIf { it.isShown }?.playSelected()
     }
     private var swipeOpensLibrarySettings = false
     private var trackingBottomSettingsSwipe = false
@@ -3655,7 +3968,21 @@ open class MainActivity : Activity() {
         if(ready && activeTab==0 && library && event.keyCode==KeyEvent.KEYCODE_BUTTON_X &&
             startMenu?.isShowing!=true && activeSplitTileMenu()?.isOpen!=true) {
             if(activeSplitTileMenu()?.shortcutSelected==true)return true
-            if (OrbitThemes.current().id != OrbitThemes.SPLIT_THEME) return true
+            // The console look's library has no other artwork to step through, so X searches.
+            if (deckLibrary != null) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) showGameSearch()
+                return true
+            }
+            if (OrbitThemes.current().id != OrbitThemes.SPLIT_THEME) {
+                // On a game wheel, X steps through the artwork the games are shown with.
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && activeGameWheel() != null) {
+                    val options = GameWheelMedia.entries
+                    val next = options[(gameWheelMedia().ordinal + 1) % options.size]
+                    runCatching { UserDataStore.put(this, "settings", "gameWheelMedia", next.name) }
+                        .onSuccess { render() }.onFailure(::showDataError)
+                }
+                return true
+            }
             if(event.action==KeyEvent.ACTION_UP && !event.isCanceled)games.getOrNull(gameCursor)?.let { game ->
                 val local=artworkPanel
                 if(local!=null)local.toggleVideoPreview(system,game)
@@ -3665,6 +3992,24 @@ open class MainActivity : Activity() {
             }
             return true
         }
+        if(ready && activeTab==0 && !library && startMenu?.isShowing!=true && event.keyCode==KeyEvent.KEYCODE_BUTTON_X &&
+            activeSplitTileMenu()?.isOpen!=true && activeSplitGrid()?.isMoving!=true && nativeSystems?.moving!=true) {
+            // On Systems, X steps through the views. Theme default is left out, as it repeats one of the others.
+            // A theme built around one view (Slate's Home) keeps it, so X does nothing there.
+            if(event.action==KeyEvent.ACTION_UP && !event.isCanceled && !scanning && populated.isNotEmpty() &&
+                OrbitThemes.current().systemsView==null) {
+                val views=SystemsAppearance.entries.filter { it!=SystemsAppearance.THEME_DEFAULT }
+                val next=views[(views.indexOf(systemsAppearance())+1)%views.size]
+                runCatching { UserDataStore.put(this,"settings",systemsAppearanceKey,next.savedName ?: next.name) }
+                    .onSuccess { render() }.onFailure(::showDataError)
+            } else if(event.action==KeyEvent.ACTION_UP && !event.isCanceled && !scanning && (homeView!=null || glowHome!=null) &&
+                OrbitThemes.current().systemsView!=null) showGameSearch()
+            return true
+        }
+        // On the glow look's Home the shoulders switch its own tabs.
+        if(ready && activeTab==0 && !library && startMenu?.isShowing!=true &&
+            (event.keyCode==KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode==KeyEvent.KEYCODE_BUTTON_R1) &&
+            glowHome?.takeIf { it.isShown }?.handle(event)==true)return true
         if(ready && activeTab==0 && !library && startMenu?.isShowing!=true) {
             if(event.keyCode==KeyEvent.KEYCODE_BUTTON_R2) {
                 if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0 && !event.isCanceled)navigateTab(1)
@@ -3690,10 +4035,14 @@ open class MainActivity : Activity() {
             activeSplitGrid()?.takeIf { it.isShown }?.handleController(event)==true)return true
         if (ready && activeTab == 0 && library && startMenu?.isShowing != true &&
             activeGameWheel()?.takeIf { it.isShown }?.handle(event) == true) return true
+        if (ready && activeTab == 0 && library && startMenu?.isShowing != true &&
+            deckLibrary?.takeIf { it.isShown }?.handle(event) == true) return true
         if (ready && activeTab == 0 && library && event.keyCode == KeyEvent.KEYCODE_BUTTON_Y) {
             if (event.action == KeyEvent.ACTION_UP) onKeyUp(event.keyCode, event)
             return true
         }
+        if (ready && activeTab == 0 && !library && startMenu?.isShowing != true &&
+            (homeView?.takeIf { it.isShown }?.handle(event) == true || glowHome?.takeIf { it.isShown }?.handle(event) == true)) return true
         // Y on a highlighted system: a tap opens its quick menu; holding picks it up to move it.
         if (ready && activeTab == 0 && !library && event.keyCode == KeyEvent.KEYCODE_BUTTON_Y && startMenu?.isShowing != true &&
             nativeSystems?.moving != true) {
@@ -3986,8 +4335,197 @@ open class MainActivity : Activity() {
         render()
     }
 
+    private var homeView: HomeView? = null
+    private var glowHome: GlowHomeView? = null
+    private var deckLibrary: DeckLibraryView? = null
+    /** Whether a game's page was open in the console-look library, so it reopens after playing. */
+    private var deckPageOpen = false
+
+    /** A system's games as the console look's tabs and cover grid, with a page for each game. */
+    private fun renderDeckLibrary(theme: OrbitThemes.Theme) {
+        if (allGames && DeckStyle.glow(theme)) { renderAllGames(theme); return }
+        val spec = system
+        val entries = games
+        gameCursor = gameCursor.coerceIn(entries.indices)
+        val systemTabs = populated.map { it.title to (pages[it.id]?.games?.size ?: 0) }
+        // The glow look puts the list of every game first.
+        val tabs = if (DeckStyle.glow(theme)) listOf("All Games" to systemTabs.sumOf { it.second }, "Theatre" to 0) + systemTabs else systemTabs
+        lateinit var view: DeckLibraryView
+        view = DeckLibraryView(this, theme, spec, entries, tabs, populated.indexOf(spec).coerceAtLeast(0) + (tabs.size - systemTabs.size), gameLogos, gameCursor, deckPageOpen,
+            selected = { gameCursor = it },
+            settled = { index ->
+                DualScreenCoordinator.refreshMedia()
+                entries.getOrNull(index)?.let { game -> lookUpAchievements(spec, game) { if (deckLibrary === view) view.refreshInfo() } }
+            },
+            pageChanged = { deckPageOpen = it },
+            play = { index -> chooseEmulator(entries[index]) })
+        showDeckLibrary(view)
+    }
+
+    /** The glow look's list of every system's games, by name. Selecting a game makes its system the current one. */
+    private fun renderAllGames(theme: OrbitThemes.Theme) {
+        val entries = populated.flatMap { spec -> pages[spec.id]?.games.orEmpty().map { spec to it } }
+            .sortedBy { it.second.title.lowercase() }
+        if (entries.isEmpty()) { allGames = false; renderDeckLibrary(theme); return }
+        allGamesCursor = allGamesCursor.coerceIn(entries.indices)
+        // The rest of the page (the options menu, the other screen, Play) works on the current system and game.
+        fun follow(index: Int) {
+            val (spec, game) = entries[index]
+            allGamesCursor = index
+            val at = systems.indexOf(spec)
+            if (at < 0) return
+            selected = at
+            focusedSystemIndex = at
+            games = pages[spec.id]?.games.orEmpty()
+            gameCursor = games.indexOf(game).coerceAtLeast(0)
+        }
+        follow(allGamesCursor)
+        val tabs = listOf("All Games" to entries.size, "Theatre" to 0) + populated.map { it.title to (pages[it.id]?.games?.size ?: 0) }
+        lateinit var view: DeckLibraryView
+        view = DeckLibraryView(this, theme, entries[allGamesCursor].first, entries.map { it.second }, tabs, 0, gameLogos, allGamesCursor, deckPageOpen,
+            selected = ::follow,
+            settled = { index ->
+                DualScreenCoordinator.refreshMedia()
+                entries.getOrNull(index)?.let { (spec, game) -> lookUpAchievements(spec, game) { if (deckLibrary === view) view.refreshInfo() } }
+            },
+            pageChanged = { deckPageOpen = it },
+            play = { index -> follow(index); chooseEmulator(entries[index].second, spec = entries[index].first) },
+            systemOf = { entries[it].first },
+            heading = "All Games")
+        showDeckLibrary(view)
+    }
+
+    private fun showDeckLibrary(view: DeckLibraryView) {
+        deckLibrary = view
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(DeckStyle.LIBRARY_BOTTOM)
+            // The library draws up under the status bar, through the padding the page gets for it.
+            clipToPadding = false
+            clipChildren = false
+            addView(view, LinearLayout.LayoutParams(-1, -1))
+        }
+        present(root)
+        tabFocus[6] = view
+        if (startMenu?.isShowing != true) view.requestFocus()
+    }
+    private var homeCursor = 0
+    private var gameInfoLine: GameInfoLine? = null
+
+    /** The Home view: recently played games, then every system, with the selected one large above. */
+    private fun renderHome(theme: OrbitThemes.Theme) {
+        val byId = systems.associateBy { it.id }
+        val recent = GameShortcuts.recent().mapNotNull { entry ->
+            val spec = byId[entry.systemId] ?: return@mapNotNull null
+            pages[entry.systemId]?.games?.firstOrNull { it.uri.toString() == entry.uri }?.let { spec to it }
+        }.take(12)
+        val shown = browsingSystems.filter { it != retroAchievementsSystem && !SystemTiles.isTile(it) }
+        // The console look opens the game's page first, as its home screen does; Play is one more press.
+        val openGame = { spec: SystemSpec, game: Game ->
+            val index = systems.indexOf(spec)
+            if (DeckStyle.active(theme) && index >= 0) openSystem(index, game) else chooseEmulator(game, spec = spec)
+        }
+        val view: View = if (DeckStyle.glow(theme)) {
+            GlowHomeView(this, theme, recent, shown, gameLogos, { pages[it.id]?.games?.size ?: 0 }, glowSettings.map { it.first }, homeCursor,
+                selected = { homeCursor = it },
+                settled = { spec, game -> lookUpAchievements(spec, game) { glowHome?.refreshInfo() } },
+                openGame = openGame,
+                openSystem = ::openBrowseSystem,
+                openLibrary = ::openAllGames,
+                search = ::showGameSearch,
+                openApps = { navigateTab(1) },
+                theatreCount = theatreApps().size,
+                openTheatre = ::showTheatre,
+                play = { spec, game -> chooseEmulator(game, spec = spec) },
+                openSettings = { index ->
+                    val (name, section) = glowSettings[index]
+                    if (section != null) openDrawerSection(section)
+                    else showNotice(name, "Orbit has nothing to set here yet.")
+                }).also { glowHome = it }
+        } else {
+            lateinit var home: HomeView
+            home = HomeView(this, theme, recent, shown, gameLogos, { pages[it.id]?.games?.size ?: 0 }, homeCursor,
+                selected = { homeCursor = it },
+                settled = { spec, game -> lookUpAchievements(spec, game) { if (homeView === home) home.refreshInfo() } },
+                openGame = openGame,
+                openSystem = ::openBrowseSystem)
+            homeView = home
+            home
+        }
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(theme.background)
+            // Home draws its art up under the status bar, through the padding the page gets for it.
+            clipToPadding = false
+            clipChildren = false
+            addView(view, LinearLayout.LayoutParams(-1, -1))
+        }
+        present(root); tabFocus[0] = view
+        view.post { if (activeTab == 0 && !library) view.requestFocus() }
+    }
+
+    /** Ends a play session when Orbit is back in front, and shows the new time played. */
+    private fun finishPlaySession() {
+        val key = runCatching { GameStats.endSession(this) }.getOrNull() ?: return
+        // Achievements may have been earned in that session.
+        GameStats.forgetProgress(this, key)
+        homeView?.refreshInfo()
+        gameInfoLine?.refresh()
+    }
+
+    private val achievementLookups = mutableSetOf<String>()
+    private val achievementHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * Fetches a game's achievement progress in the background when it is missing or old, then calls [done].
+     * Waits a moment first, so scrolling past games does not send a request for each one.
+     */
+    private fun lookUpAchievements(spec: SystemSpec, game: Game, done: () -> Unit) {
+        achievementHandler.removeCallbacksAndMessages(null)
+        val account = RetroAchievements.account(this) ?: return
+        if (!GameStats.progressStale(this, spec, game)) return
+        achievementHandler.postDelayed({
+            val key = GameStats.key(spec, game)
+            if (isDestroyed || !achievementLookups.add(key)) return@postDelayed
+            retroAchievementsWorker.execute {
+                val result = runCatching { GameStats.fetchProgress(this, account, spec, game) }
+                runOnUiThread {
+                    achievementLookups.remove(key)
+                    if (result.isSuccess && !isDestroyed) done()
+                }
+            }
+        }, 700L)
+    }
+
+    /** The games in Recently played or Favourites; choosing one launches it. */
+    private fun showShortcutGames(spec: SystemSpec) {
+        if (startMenu?.isShowing == true) return
+        val titles = systems.associateBy { it.id }
+        val entries = GameShortcuts.games(spec)
+        val menu = settingsMenuWindow(this, fullScreen = false, smoothSelection = true)
+        menu.actions(spec.title, entries.map { entry ->
+            val target = titles[entry.systemId]
+            "${entry.title}  ·  ${target?.title ?: entry.systemId}" to {
+                val game = pages[entry.systemId]?.games?.firstOrNull { it.uri.toString() == entry.uri }
+                if (target == null || game == null) {
+                    Toast.makeText(this, "${entry.title} is no longer in your library.", Toast.LENGTH_SHORT).show()
+                } else {
+                    menu.dialog.dismiss()
+                    chooseEmulator(game, spec = target)
+                }
+            }
+        })
+    }
+
+    /** Shows a change to Recently played or Favourites on the Systems screen. */
+    private fun refreshShortcutTiles() {
+        if (activeTab == 0 && !library) refreshSystemTiles(focusedSystemTile?.id)
+        else { tabViews.remove(0)?.let { screenHost?.removeView(it) }; tabFocus.remove(0) }
+    }
+
     /** A filled tile launches its app or game; an empty one opens its Y menu to fill it. */
     private fun openSystemTile(spec: SystemSpec) {
+        if (GameShortcuts.isShortcutTile(spec)) { showShortcutGames(spec); return }
         val tile = SystemTiles.tile(spec) ?: return
         when (tile.kind) {
             SystemTiles.Kind.EMPTY -> showSystemQuickMenu(spec)
@@ -4167,7 +4705,11 @@ open class MainActivity : Activity() {
                     QuickMenuOverlay.Action({ provider }, closes = true) { scrape(provider) }
                 })
             },
-            QuickMenuOverlay.Action({ "Choose emulator" }) { overlay.openPage("Emulator", emulatorActions({ overlay }, gameSystem, game)) }
+            QuickMenuOverlay.Action({ "Choose emulator" }) { overlay.openPage("Emulator", emulatorActions({ overlay }, gameSystem, game)) },
+            QuickMenuOverlay.Action({ if (GameShortcuts.isFavourite(gameSystem, game)) "Remove from favourites" else "Add to favourites" }) {
+                runCatching { GameShortcuts.setFavourite(this, gameSystem, game, !GameShortcuts.isFavourite(gameSystem, game)) }
+                    .onSuccess { refreshShortcutTiles() }.onFailure(::showDataError)
+            }
         )
 
         if (ImportedThemes.active(this) == null && EsDeTheme.enabled(this)) {
@@ -4183,7 +4725,7 @@ open class MainActivity : Activity() {
         overlay = QuickMenuOverlay(this, theme, game.title, item?.let(::snapshot), null, from, actions, item, grow = item == null) {
             spinning.forEach { it.pauseSpin(false) }
             systemQuickMenu = null
-            (activeGameWheel() ?: gameList)?.requestFocus()
+            (activeGameWheel() ?: deckLibrary ?: gameList)?.requestFocus()
         }
         systemQuickMenu = overlay
         overlay.open()
@@ -4194,7 +4736,8 @@ open class MainActivity : Activity() {
      * options (open, and its own logo colour and text size) slide up in the theme's colours.
      */
     private fun showSystemQuickMenu(spec: SystemSpec) {
-        if (systemQuickMenu != null) return
+        // Recently played and Favourites fill themselves; they have no tile menu.
+        if (systemQuickMenu != null || GameShortcuts.isShortcutTile(spec)) return
         val theme = OrbitThemes.current()
         val content = findViewById<View>(android.R.id.content)
         val from = nativeSystems?.takeIf { it.isShown }?.selectedLogoRectInWindow()
@@ -4218,14 +4761,23 @@ open class MainActivity : Activity() {
         menu = QuickMenuOverlay(this, theme, spec.title, OrbitThemeArtwork.systemLogo(theme, spec), LogoHalo.systemFilter(spec.id), from, listOf(
             QuickMenuOverlay.Action({ "Open ${spec.title}" }, closes = true) { openSystem(systems.indexOf(spec)) },
             QuickMenuOverlay.Action({ "Emulator" }) { menu.openPage("Emulator", emulatorActions({ menu }, spec, null)) },
-            QuickMenuOverlay.Action({ "Selection colour · ${SystemsPanel.selectionColour(spec.id).label}" }) {
-                runCatching { SystemsPanel.cycleSelectionColour(this, spec.id) }.onSuccess { redraw() }.onFailure(::showDataError)
-            },
-            QuickMenuOverlay.Action({ "Logo colour · ${SystemsPanel.systemLogoColour(spec.id).label}" }) {
-                runCatching { SystemsPanel.cycleSystemLogoColour(this, spec.id) }.onSuccess { redraw() }.onFailure(::showDataError)
-            },
-            QuickMenuOverlay.Action({ "Text size · ${SystemsPanel.textSize().label}" }) {
-                runCatching { SystemsPanel.cycleTextSize(this) }.onSuccess { redraw() }.onFailure(::showDataError)
+            QuickMenuOverlay.Action({ "Panel settings" }) {
+                fun row(label: () -> String, change: () -> Unit) = QuickMenuOverlay.Action(label) {
+                    runCatching(change).onSuccess {
+                        // The lifted logo in the menu takes the new colour at once.
+                        menu.logoFilter = LogoHalo.systemFilter(spec.id)
+                        redraw(); mediaArtworkVisibilityChanged(OrbitThemes.current().id)
+                    }.onFailure(::showDataError)
+                }
+                fun glass() = SystemsPanel.style() == SystemsPanel.Style.GLASS
+                menu.openPage("Panel settings", listOf(
+                    row({ "Logo and name size · ${SystemsPanel.textSize().label}" }) { SystemsPanel.cycleTextSize(this) },
+                    row({ "Panel look · ${SystemsPanel.style().label}" }) { SystemsPanel.cycleStyle(this) },
+                    row({ "Panel colour · ${SystemsPanel.colour().label}" }) { SystemsPanel.cycleColour(this) },
+                    row({ "Panel colour strength · ${if (glass()) SystemsPanel.tint().label else "Only with the Glass look"}" }) { if (glass()) SystemsPanel.cycleTint(this) },
+                    row({ "Background blur · ${if (glass()) SystemsPanel.blur().label else "Only with the Glass look"}" }) { if (glass()) SystemsPanel.cycleBlur(this) },
+                    row({ "Panel width · ${SystemsPanel.width().label}" }) { SystemsPanel.cycleWidth(this) }
+                ))
             },
             // A game or app added to the system list, straight after this system.
             QuickMenuOverlay.Action({ "Add game or app" }) { menu.openPage("Add game or app", addToSystemList({ menu }, spec)) }
@@ -4276,7 +4828,7 @@ open class MainActivity : Activity() {
         val labels = appearances.map { appearance ->
             { if (appearance == systemsAppearance()) "✓  ${appearance.label}" else appearance.label }
         }
-        menu.liveActions("System views", labels, { position ->
+        menu.liveActions("Systems view", labels, { position ->
             val appearance = appearances[position]
             if (appearance != systemsAppearance()) {
                 runCatching { UserDataStore.put(this, "settings", systemsAppearanceKey, appearance.savedName ?: appearance.name) }
@@ -4294,7 +4846,7 @@ open class MainActivity : Activity() {
             { "Game media · ${gameWheelMedia().label}" },
             { "Artwork sizes" }
         )
-        menu.liveActions("Game Views", labels, { position ->
+        menu.liveActions("Game list view", labels, { position ->
             val appearance = appearances.getOrNull(position)
             if (position == appearances.size) {
                 showGameWheelMedia(menu) { showGameViews(menu, back, position) }
@@ -4530,7 +5082,7 @@ open class MainActivity : Activity() {
     private fun settingsSections(forGame: Boolean): List<String> =
         listOf("Scraper", "Emulator", "Customisation") + if (forGame) listOf("RetroAchievements") else emptyList()
 
-    private val drawerSections = listOf("General", "Scraper", "Emulator", "Customisation", "RetroAchievements")
+    private val drawerSections = listOf("Library", "Emulators", "Appearance", "Artwork & media", "Scraping", "RetroAchievements", "System")
 
     private fun openDrawerSection(label: String) = showDrawerSettings(drawerSections.indexOf(label).coerceAtLeast(0))
 
@@ -4543,9 +5095,16 @@ open class MainActivity : Activity() {
             reopen()
         }
         when (label) {
-            "General" -> section("General")
-            "Scraper" -> section("Scraping") { reopen -> scraperLinks(menu, spec, game, reopen) }
-            "Customisation" -> section("Customisation") { reopen -> customisationLinks(menu, spec, game, reopen) }
+            "Library" -> section("Library") { reopen ->
+                if (game == null) emptyList()
+                else listOf(SettingsLink("Collections for this game", "Add or remove ${game.title} from your collections.", game.title) {
+                    showGameCollections(menu, spec, game, reopen)
+                })
+            }
+            "Appearance" -> section("Appearance") { reopen -> appearanceLinks(menu, reopen) }
+            "Artwork & media" -> section("Artwork & media") { reopen -> artworkLinks(menu, spec, game, reopen) }
+            "Scraping" -> section("Scraping")
+            "System" -> section("System")
             "RetroAchievements" -> section("RetroAchievements") { reopen ->
                 if (game == null) emptyList()
                 else listOf(SettingsLink("Achievements for this game", "See and match the achievement set for ${game.title}.", game.title) {
@@ -4553,11 +5112,11 @@ open class MainActivity : Activity() {
                 })
             }
             // Every scanned system, as the old "Choose default emulators" list showed.
-            "Emulator" -> EmulatorSettings.showIn(menu, populated, back = toDrawer)
+            "Emulators" -> EmulatorSettings.showIn(menu, populated, back = toDrawer)
         }
     }
 
-    private fun scraperLinks(menu: EmulatorSettings.MenuWindow, spec: SystemSpec, game: Game?, reopen: () -> Unit): List<SettingsLink> {
+    private fun artworkLinks(menu: EmulatorSettings.MenuWindow, spec: SystemSpec, game: Game?, reopen: () -> Unit): List<SettingsLink> {
         val customArtwork = game?.let { GameCustomArtworkPanel(this, menu, spec, it) }
         return listOf(
             if (customArtwork != null) SettingsLink("View or change artwork", "Choose artwork for ${game.title}.", game.title) {
@@ -4565,20 +5124,21 @@ open class MainActivity : Activity() {
             } else SettingsLink("System artwork", "Choose artwork for ${spec.title}.", spec.title) {
                 SystemArtworkSettingsPanel(this, menu, spec).show(reopen)
             },
-            SettingsLink("Hide Media", "Choose which media to hide.") { GameMediaSettingsPanel(this, menu).show(reopen) }
+            SettingsLink("Hide media", "Choose which media to hide.") { GameMediaSettingsPanel(this, menu).show(reopen) }
         )
     }
 
-    private fun customisationLinks(menu: EmulatorSettings.MenuWindow, spec: SystemSpec, game: Game?, reopen: () -> Unit): List<SettingsLink> =
-        if (game != null) listOf(
-            SettingsLink("Game animation", "Choose the animation for this game.", game.title) { showGameAnimations(menu, reopen) },
-            SettingsLink("Game Views", "Choose how the game list looks.") { showGameViews(menu, reopen) },
-            SettingsLink("Collections", "Add or remove this game from your collections.") { showGameCollections(menu, spec, game, reopen) }
-        ) else listOf(
-            SettingsLink("System animations", "Choose animations for the systems page.", "Systems") { showSystemAnimations(menu, reopen) },
-            SettingsLink("System views", "Choose how systems are shown.") { showSystemViews(menu, reopen) },
-            SettingsLink("Systems panel", "Choose what the systems panel shows.") { showSystemsPanel(menu, reopen) }
-        )
+    /** Animations for Systems and the game list. Views are chosen from the Y menu on the page they belong to. */
+    private fun appearanceLinks(menu: EmulatorSettings.MenuWindow, reopen: () -> Unit): List<SettingsLink> = listOfNotNull(
+        // Only the glow look's Home has arrangements to choose between.
+        if (OrbitPalette.glass) SettingsLink("Home layout", "Choose how Home is arranged. The change applies immediately.", "Home screen",
+            dropdown = Dropdown(GlowHomeLayout.entries.map { it.label }, { GlowHomeLayout.selected().ordinal }) { index ->
+                val layout = GlowHomeLayout.entries[index]
+                runCatching { GlowHomeLayout.save(this, layout) }.onSuccess { glowHome?.layout = layout }.onFailure(::showDataError)
+            }) else null,
+        SettingsLink("Systems page", "Choose animations for the Systems page.", "Animations") { showSystemAnimations(menu, reopen) },
+        SettingsLink("Game list", "Choose background, launch, system switching and scrolling animations.") { showGameAnimations(menu, reopen) }
+    )
 
     /**
      * The settings drawer opens on its own over the current page. A or Right on a tab opens that
@@ -4587,9 +5147,14 @@ open class MainActivity : Activity() {
      */
     private fun showSettingsDrawer(initial: Int = 0, slideIn: Boolean = true, replacing: AlertDialog? = null) {
         if (!ready || activeTab != 0 || startMenu?.isShowing == true && startMenu !== replacing) return
+        // The glow look has no side drawer: its settings open straight onto their tab bar.
+        if (OrbitPalette.glass) { if (replacing == null) showDrawerSettings(initial); return }
+        // The console look: a square dark panel, its rows lower down, the chosen one lit with a blue bar.
+        val deck = OrbitPalette.filledRows
+        val screenHeight = resources.displayMetrics.heightPixels
         val tabs = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            if (deck) setPadding(0, (screenHeight * 0.24f).toInt(), 0, 0) else setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         val drawer = android.app.Dialog(this).apply {
             requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -4604,15 +5169,58 @@ open class MainActivity : Activity() {
             }.apply {
                 // Keep long labels such as RetroAchievements on one line in the narrow drawer.
                 isSingleLine = true
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-                tabs.addView(this, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(4) })
+                if (deck) {
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    setPadding(dp(22), 0, dp(8), 0)
+                    setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                    DeckIcons.forLabel(label, dp(20))?.let { setCompoundDrawables(it, null, null, null); compoundDrawablePadding = dp(14) }
+                    // The focused row is lit with a blue bar on its left edge; the state list follows focus by itself.
+                    val lit = android.graphics.drawable.LayerDrawable(arrayOf(
+                        android.graphics.drawable.ColorDrawable(DeckStyle.ROW),
+                        android.graphics.drawable.ColorDrawable(DeckStyle.ACCENT))).apply {
+                        setLayerGravity(1, Gravity.START or Gravity.FILL_VERTICAL)
+                        setLayerWidth(1, dp(4))
+                    }
+                    background = android.graphics.drawable.StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_selected), lit)
+                        addState(intArrayOf(android.R.attr.state_pressed), lit)
+                        addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+                    }
+                    // Lit as chosen rather than focused, and focusable even after touch, so the first Down
+                    // moves to the next row instead of only waking focus. A tap takes focus first, then clicks.
+                    isSelected = index == initial
+                    isFocusableInTouchMode = true
+                    setOnTouchListener { view, event ->
+                        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) view.requestFocus()
+                        false
+                    }
+                    setOnFocusChangeListener { focused, has ->
+                        if (has) for (i in 0 until tabs.childCount) tabs.getChildAt(i).isSelected = tabs.getChildAt(i) === focused
+                    }
+                    tabs.addView(this, LinearLayout.LayoutParams(-1, (screenHeight * 0.063f).toInt()))
+                } else {
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                    tabs.addView(this, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(4) })
+                }
             }
         }
+        // In the console look the lit row is the one Up and Down move and A opens, whether or not it has focus yet.
+        var chosen = initial.coerceIn(rows.indices)
         drawer.setOnKeyListener { _, key, event ->
             when (key) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> if (!deck) false else {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        chosen = (chosen + if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1).coerceIn(rows.indices)
+                        rows.forEachIndexed { i, row -> row.isSelected = i == chosen }
+                        rows[chosen].requestFocus()
+                    }
+                    true
+                }
                 KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) drawer.currentFocus?.performClick()
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                        if (deck) rows[chosen].performClick() else drawer.currentFocus?.performClick()
+                    }
                     true
                 }
                 KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_START -> {
@@ -4627,14 +5235,15 @@ open class MainActivity : Activity() {
         drawer.window?.apply {
             // A full-height panel flush with the left edge, not a floating box.
             setGravity(Gravity.LEFT or Gravity.TOP)
-            setLayout(dp(168), android.view.WindowManager.LayoutParams.MATCH_PARENT)
+            setLayout(if (deck) maxOf(dp(168), (resources.displayMetrics.widthPixels * 0.25f).toInt()) else dp(168),
+                android.view.WindowManager.LayoutParams.MATCH_PARENT)
             setBackgroundDrawable(GradientDrawable().apply {
-                setColor(Color.rgb(19, 27, 39))
-                val r = dp(18).toFloat()
+                setColor(if (deck) DeckStyle.PANEL else OrbitPalette.panel)
+                val r = if (deck) 0f else dp(18).toFloat()
                 cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
             })
             decorView.setPadding(0, 0, 0, 0)
-            setDimAmount(0.15f)
+            setDimAmount(if (deck) 0.6f else 0.15f)
             // Restore the slide-out for closing once it has appeared without one.
             if (!slideIn) decorView.post { setWindowAnimations(R.style.OrbitSettingsDrawerAnimation) }
             // Close the settings underneath only once the drawer has drawn over them, so the page
@@ -4644,6 +5253,8 @@ open class MainActivity : Activity() {
             }
         }
         rows.getOrNull(initial)?.requestFocus()
+        // Once the window is up, so the first Down moves from the chosen row rather than onto it.
+        drawer.window?.decorView?.post { rows.getOrNull(initial)?.requestFocus() }
         FrontendNavigationBar.apply(this, drawer.window)
     }
 
@@ -4656,7 +5267,8 @@ open class MainActivity : Activity() {
         val menu = settingsMenuWindow(host, fullScreen = true, smoothSelection = true)
         val toDrawer = { if (!menu.focusSidebar()) menu.dialog.dismiss() }
         menu.sidebar(drawerSections, initial, slideIn = false, leave = { index ->
-            if (host === this) showSettingsDrawer(index, slideIn = false, replacing = menu.dialog)
+            // The glow look opens settings from Home's tiles, so B on its tab bar goes straight back there.
+            if (host === this && !OrbitPalette.glass) showSettingsDrawer(index, slideIn = false, replacing = menu.dialog)
             else menu.dialog.dismiss()
         }) { index ->
             val started = android.os.SystemClock.elapsedRealtime()
@@ -4678,7 +5290,7 @@ open class MainActivity : Activity() {
             val labels = buildList<() -> String> {
                 add { artworkLabel }
                 add { "Media types" }
-                add { "Hide Media" }
+                add { "Hide media" }
             }
             menu.liveActions("Scraper", labels, { position ->
                 val back = { showScraper(position) }
@@ -4704,11 +5316,11 @@ open class MainActivity : Activity() {
                         else showSystemAnimations(menu, ::home)
                     })
                     if (currentGame == null) {
-                        add("System views" to { showSystemViews(menu, ::home) })
+                        add("Systems view" to { showSystemViews(menu, ::home) })
                         add("Systems panel" to { showSystemsPanel(menu, ::home) })
                     }
                     else {
-                        add("Game Views" to { showGameViews(menu, ::home) })
+                        add("Game list view" to { showGameViews(menu, ::home) })
                         add("Collections" to { showGameCollections(menu, spec, currentGame, ::home) })
                     }
                 })
@@ -4795,7 +5407,7 @@ open class MainActivity : Activity() {
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_BUTTON_START || keyCode == KeyEvent.KEYCODE_MENU) {
-            if (ready && !event.isCanceled) showSettingsDrawer()
+            if (ready && !event.isCanceled) startPressed()
             return true
         }
         return super.onKeyUp(keyCode, event)

@@ -55,8 +55,14 @@ object EmulatorSettings {
         private var revealAnimation: android.animation.ValueAnimator? = null
 
         private fun paint(index: Int) {
-            (buttons[index].background as GradientDrawable)
-                .setStroke(dp(2), if (index == cursor) Color.rgb(5, 97, 195) else Color.rgb(38,49,65))
+            val background = buttons[index].background as GradientDrawable
+            if (OrbitPalette.glass) OrbitPalette.glassRow(background, index == cursor, activity.resources.displayMetrics.density)
+            else if (OrbitPalette.filledRows) {
+                // The console look fills the chosen row instead of outlining it.
+                background.setColor(if (index == cursor) OrbitPalette.rowFill else OrbitPalette.row)
+                background.cornerRadius = dp(3).toFloat()
+                background.setStroke(0, Color.TRANSPARENT)
+            } else background.setStroke(dp(2), if (index == cursor) OrbitPalette.highlight else OrbitPalette.outline)
         }
 
         init {
@@ -213,9 +219,9 @@ object EmulatorSettings {
             val heading=LinearLayout(activity).apply { gravity=android.view.Gravity.CENTER_VERTICAL }
             val titles=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL }
             titles.addView(TextView(activity).apply { text=title;textSize=23f;setTextColor(Color.WHITE) })
-            titles.addView(TextView(activity).apply { text=subtitle;textSize=14f;setTextColor(Color.rgb(148,161,180));maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END })
+            titles.addView(TextView(activity).apply { text=subtitle;textSize=14f;setTextColor(OrbitPalette.muted);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END })
             heading.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
-            heading.addView(Button(activity).apply { text="×";textSize=25f;setTextColor(Color.rgb(5,97,195));backgroundTintList=null;setBackgroundColor(Color.TRANSPARENT);setOnClickListener { dialog.dismiss() } },LinearLayout.LayoutParams(dp(48),dp(48)))
+            heading.addView(Button(activity).apply { text="×";textSize=25f;setTextColor(OrbitPalette.highlight);backgroundTintList=null;setBackgroundColor(Color.TRANSPARENT);setOnClickListener { dialog.dismiss() } },LinearLayout.LayoutParams(dp(48),dp(48)))
             header.addView(heading)
             dialog.setCustomTitle(header)
             val tabRow = LinearLayout(activity).apply {
@@ -239,22 +245,22 @@ object EmulatorSettings {
                     tabRow.addView(this,LinearLayout.LayoutParams(if (compactTabs) -2 else 0,-2,1f))
                 }
             }
-            sectionTitle=TextView(activity).apply { textSize=13f;setTextColor(Color.rgb(148,161,180));setPadding(dp(12),0,dp(12),dp(8)) }
+            sectionTitle=TextView(activity).apply { textSize=13f;setTextColor(OrbitPalette.muted);setPadding(dp(12),0,dp(12),dp(8)) }
             selectTab(selected)
         }
         fun selectTab(selected:Int) {
             tabButtons.forEachIndexed { index,tab ->
-                tab.setTextColor(if(index==selected)Color.rgb(5,97,195) else Color.rgb(148,161,180))
+                tab.setTextColor(if(index==selected)OrbitPalette.highlight else OrbitPalette.muted)
                 tab.background=GradientDrawable().apply {
                     setColor(Color.TRANSPARENT)
                     cornerRadius=8*activity.resources.displayMetrics.density
-                    setStroke(if(index==selected)(2*activity.resources.displayMetrics.density).toInt() else 0,Color.rgb(5,97,195))
+                    setStroke(if(index==selected)(2*activity.resources.displayMetrics.density).toInt() else 0,OrbitPalette.highlight)
                 }
             }
             if (tabsView !is HorizontalScrollView) return
             val tab = tabButtons.getOrNull(selected) ?: return
             tab.post {
-                if (tabButtons.getOrNull(selected) === tab && tab.currentTextColor == Color.rgb(5,97,195)) {
+                if (tabButtons.getOrNull(selected) === tab && tab.currentTextColor == OrbitPalette.highlight) {
                     tab.requestRectangleOnScreen(Rect(0, 0, tab.width, tab.height), true)
                 }
             }
@@ -269,6 +275,10 @@ object EmulatorSettings {
         /** While set, pages opened from the sidebar cannot take focus away from it. */
         private var holdSidebar = false
         private var sidebarFillApplied = false
+        /** The glow look: the sections are a tab bar across the top instead of a column down the side. */
+        private var glassTabs = false
+        private var detailPanel: GlowDetailPanel? = null
+        private var detailListening = false
 
         /**
          * A full-height column of section tabs beside every page. Moving between tabs shows that
@@ -279,21 +289,65 @@ object EmulatorSettings {
             val dp = { n: Int -> (n * activity.resources.displayMetrics.density).toInt() }
             sidebarSelect = select
             sidebarLeave = leave
+            // The glow look lays the sections out as a tab bar across the top, between the shoulder buttons.
+            val glass = OrbitPalette.glass
+            glassTabs = glass
+            val strip = if (glass) LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_HORIZONTAL } else null
             val column = LinearLayout(activity).apply {
+                if (glass) {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER
+                    setPadding(dp(18), 0, dp(18), 0)
+                    background = android.graphics.drawable.LayerDrawable(arrayOf(
+                        ColorDrawable(Color.argb(60, 0, 0, 0)), ColorDrawable(Color.argb(40, 255, 255, 255)))).apply {
+                        setLayerGravity(1, android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL)
+                        setLayerHeight(1, dp(1))
+                    }
+                    fun shoulder(name: String) = TextView(activity).apply {
+                        text = name; textSize = 10f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
+                        gravity = android.view.Gravity.CENTER
+                        background = GradientDrawable().apply { setColor(Color.rgb(24, 27, 36)); cornerRadius = dp(6).toFloat() }
+                    }
+                    addView(shoulder("L1"), LinearLayout.LayoutParams(dp(30), dp(19)).apply { marginEnd = dp(10) })
+                    addView(HorizontalScrollView(activity).apply {
+                        isHorizontalScrollBarEnabled = false
+                        isFocusable = false
+                        isFillViewport = true
+                        addView(strip, FrameLayout.LayoutParams(-2, -1))
+                    }, LinearLayout.LayoutParams(0, -1, 1f))
+                    addView(shoulder("R1"), LinearLayout.LayoutParams(dp(30), dp(19)).apply { marginStart = dp(10) })
+                    return@apply
+                }
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(8), dp(8), dp(8), dp(8))
                 background = GradientDrawable().apply {
-                    setColor(Color.rgb(19, 27, 39))
-                    val r = dp(18).toFloat()
+                    setColor(OrbitPalette.panel)
+                    // Square in the console look, rounded on its open side otherwise.
+                    val r = if (OrbitPalette.filledRows) 0f else dp(18).toFloat()
                     cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
                 }
             }
             sidebarTabs = labels.mapIndexed { index, label ->
+                if (strip != null) return@mapIndexed TextView(activity).apply {
+                    text = label; textSize = 14f; setTextColor(Color.WHITE)
+                    gravity = android.view.Gravity.CENTER
+                    isSingleLine = true
+                    setPadding(dp(11), 0, dp(11), 0)
+                    isFocusable = true; isFocusableInTouchMode = true; defaultFocusHighlightEnabled = false
+                    setOnFocusChangeListener { _, _ -> paintSidebar() }
+                    setOnClickListener { chooseSidebar(index, hold = true) }
+                    strip.addView(this, LinearLayout.LayoutParams(-2, -1))
+                }
                 TextView(activity).apply {
                     text = label; textSize = 14f; setTextColor(Color.WHITE)
-                    gravity = android.view.Gravity.CENTER; isSingleLine = true
+                    gravity = if (OrbitPalette.filledRows) android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+                        else android.view.Gravity.CENTER
+                    isSingleLine = true
                     setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
                     setPadding(dp(8), dp(8), dp(8), dp(8))
+                    if (OrbitPalette.filledRows) DeckIcons.forLabel(label, dp(18))?.let {
+                        setCompoundDrawables(it, null, null, null); compoundDrawablePadding = dp(12)
+                    }
                     isFocusable = true; isFocusableInTouchMode = true; defaultFocusHighlightEnabled = false
                     setOnFocusChangeListener { _, _ -> paintSidebar() }
                     setOnClickListener { chooseSidebar(index, hold = true) }
@@ -310,7 +364,7 @@ object EmulatorSettings {
             }
             chooseSidebar(selected.coerceIn(labels.indices), hold = true)
             // The drawer slides in from the left edge as the window opens.
-            if (slideIn) androidx.core.view.OneShotPreDrawListener.add(column) {
+            if (slideIn && !glass) androidx.core.view.OneShotPreDrawListener.add(column) {
                 column.translationX = -column.width.toFloat()
                 column.animate().translationX(0f).setDuration(180)
                     .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
@@ -319,11 +373,43 @@ object EmulatorSettings {
         private fun paintSidebar() {
             val density = activity.resources.displayMetrics.density
             sidebarTabs.forEachIndexed { index, tab ->
+                if (glassTabs) {
+                    // The open tab is bold over a short accent bar; a faint pill shows when the bar itself has focus.
+                    val chosen = index == sidebarIndex
+                    tab.typeface = if (chosen) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                    tab.setTextColor(if (chosen) Color.WHITE else Color.argb(205, 255, 255, 255))
+                    val focused = tab.hasFocus()
+                    tab.background = if (!chosen) null else object : android.graphics.drawable.Drawable() {
+                        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                        override fun draw(canvas: android.graphics.Canvas) {
+                            val b = bounds
+                            if (focused) {
+                                paint.color = Color.argb(40, 255, 255, 255)
+                                val inset = 14 * density
+                                canvas.drawRoundRect(b.left.toFloat(), b.top + inset, b.right.toFloat(), b.bottom - inset, 12 * density, 12 * density, paint)
+                            }
+                            paint.color = OrbitPalette.highlight
+                            val half = 17 * density; val top = b.bottom - 13 * density
+                            canvas.drawRoundRect(b.exactCenterX() - half, top, b.exactCenterX() + half, top + 5 * density, 3 * density, 3 * density, paint)
+                        }
+                        override fun setAlpha(alpha: Int) = Unit
+                        override fun setColorFilter(filter: android.graphics.ColorFilter?) = Unit
+                        @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+                    }
+                    if (chosen) tab.post { tab.requestRectangleOnScreen(Rect(0, 0, tab.width, tab.height), true) }
+                    return@forEachIndexed
+                }
+                if (OrbitPalette.filledRows) {
+                    // The chosen tab glows blue from its left edge, brighter while the sidebar has focus.
+                    tab.background = if (index == sidebarIndex) OrbitPalette.sidebarGlow(tab.hasFocus()) else null
+                    tab.setPadding((16 * density).toInt(), 0, (8 * density).toInt(), 0)
+                    return@forEachIndexed
+                }
                 tab.background = GradientDrawable().apply {
                     cornerRadius = 18 * density
-                    setColor(if (index == sidebarIndex) Color.rgb(28, 40, 58) else Color.TRANSPARENT)
+                    setColor(if (index == sidebarIndex) OrbitPalette.chosen else Color.TRANSPARENT)
                     setStroke((if (tab.hasFocus()) 2 else 1) * density.toInt().coerceAtLeast(1),
-                        if (tab.hasFocus()) Color.rgb(5, 97, 195) else Color.rgb(38, 49, 65))
+                        if (tab.hasFocus()) OrbitPalette.highlight else OrbitPalette.outline)
                 }
             }
         }
@@ -350,7 +436,7 @@ object EmulatorSettings {
         }
         private fun enterPage() {
             holdSidebar = false
-            pageContent?.requestFocus(android.view.View.FOCUS_RIGHT)
+            pageContent?.requestFocus(if (glassTabs) android.view.View.FOCUS_DOWN else android.view.View.FOCUS_RIGHT)
             paintSidebar()
         }
         /** Handles a key for the sidebar, or returns null to leave it to the page. */
@@ -364,27 +450,32 @@ object EmulatorSettings {
                 if (down) chooseSidebar((sidebarIndex + shoulder + sidebarTabs.size) % sidebarTabs.size, hold = onSidebar)
                 return true
             }
+            // Along a tab bar the tabs run left to right and the page is below; beside a sidebar they run down and it is to the right.
+            val back = if (glassTabs) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_UP
+            val forward = if (glassTabs) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_DOWN
+            val into = if (glassTabs) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_RIGHT
+            val away = if (glassTabs) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_LEFT
             if (onSidebar) return when (key) {
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                back, forward -> {
                     if (down) {
-                        val next = (sidebarIndex + if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1).coerceIn(sidebarTabs.indices)
+                        val next = (sidebarIndex + if (key == forward) 1 else -1).coerceIn(sidebarTabs.indices)
                         if (next != sidebarIndex) chooseSidebar(next, hold = true)
                     }
                     true
                 }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) enterPage(); true }
+                into -> { if (down) enterPage(); true }
                 KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (released) enterPage(); true }
                 KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> { if (released) sidebarLeave(sidebarIndex); true }
-                KeyEvent.KEYCODE_DPAD_LEFT -> true
+                away -> true
                 else -> null
             }
-            if (key != KeyEvent.KEYCODE_DPAD_LEFT) return null
+            if (key != away) return null
             val focused = dialog.currentFocus
             if (focused is android.widget.EditText) return null
             if (keys(key, event)) return true
             if (down) {
-                // Leave the page only from its left edge, so grids and button rows still move left.
-                val next = focused?.focusSearch(android.view.View.FOCUS_LEFT)
+                // Leave the page only from its edge nearest the tabs, so grids and button rows still move inside it.
+                val next = focused?.focusSearch(if (glassTabs) android.view.View.FOCUS_UP else android.view.View.FOCUS_LEFT)
                 if (next != null && next !in sidebarTabs) return false
                 focusSidebar()
             }
@@ -456,20 +547,34 @@ object EmulatorSettings {
                     val row = sidebarRow ?: object : LinearLayout(activity) {
                         // Touching the page lets it take focus from the sidebar.
                         override fun onInterceptTouchEvent(event: android.view.MotionEvent): Boolean {
-                            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && event.x > side.right) holdSidebar = false
+                            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && (if (glassTabs) event.y > side.bottom else event.x > side.right)) holdSidebar = false
                             return false
                         }
                     }.also { sidebarRow = it }
+                    if (glassTabs) row.orientation = LinearLayout.VERTICAL
                     if (row.parent !== frame) {
                         frame.removeAllViews()
-                        frame.addView(row, LinearLayout.LayoutParams(-1, -1))
+                        if (fullScreen && glassTabs) {
+                            // The glow look's glass strip of button hints along the bottom.
+                            frame.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
+                            frame.addView(GlowFooterView(activity, listOf(DeckStyle.Hint("B", "Back"), DeckStyle.Hint("A", "Select"))),
+                                LinearLayout.LayoutParams(-1, (activity.resources.displayMetrics.heightPixels * GlowStyle.FOOTER).toInt()))
+                        } else if (fullScreen && OrbitPalette.filledRows) {
+                            // The console look's black bar of button hints along the bottom.
+                            frame.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
+                            frame.addView(DeckFooterView(activity, listOf(DeckStyle.Hint("A", "SELECT"), DeckStyle.Hint("B", "BACK"))),
+                                LinearLayout.LayoutParams(-1, (activity.resources.displayMetrics.heightPixels * DeckStyle.FOOTER).toInt()))
+                        } else frame.addView(row, LinearLayout.LayoutParams(-1, -1))
                     }
                     if (side.parent !== row) {
                         (side.parent as? android.view.ViewGroup)?.removeView(side)
-                        row.addView(side, 0, LinearLayout.LayoutParams((168 * activity.resources.displayMetrics.density).toInt(), -1))
+                        if (glassTabs) row.addView(side, 0, LinearLayout.LayoutParams(-1, (activity.resources.displayMetrics.heightPixels * 0.132f).toInt()))
+                        else row.addView(side, 0, LinearLayout.LayoutParams(((if (OrbitPalette.filledRows) 236 else 168) * activity.resources.displayMetrics.density).toInt(), -1))
                     }
                     while (row.childCount > 1) row.removeViewAt(1)
                     (content.parent as? android.view.ViewGroup)?.removeView(content)
+                    // Pages bring their own solid backing; the glow look shows its backdrop through them.
+                    if (glassTabs) content.setBackgroundColor(Color.TRANSPARENT)
                     val dp = { n: Int -> (n * activity.resources.displayMetrics.density).toInt() }
                     val header = LinearLayout(activity).apply {
                         gravity = android.view.Gravity.CENTER_VERTICAL
@@ -479,33 +584,51 @@ object EmulatorSettings {
                             typeface = android.graphics.Typeface.DEFAULT_BOLD; isSingleLine = true
                             ellipsize = android.text.TextUtils.TruncateAt.END
                         }, LinearLayout.LayoutParams(0, -2, 1f))
-                        if (backLabel.isNotBlank()) addView(Button(activity).apply {
+                        // The glow look names Back in its hint strip instead.
+                        if (backLabel.isNotBlank() && !glassTabs) addView(Button(activity).apply {
                             text = backLabel; isAllCaps = false; textSize = 14f; setTextColor(Color.WHITE)
                             isFocusable = false; backgroundTintList = null
                             background = GradientDrawable().apply {
-                                setColor(Color.TRANSPARENT); cornerRadius = dp(18).toFloat(); setStroke(dp(1), Color.rgb(38, 49, 65))
+                                setColor(Color.TRANSPARENT); cornerRadius = dp(18).toFloat(); setStroke(dp(1), OrbitPalette.outline)
                             }
                             setOnClickListener { goBack() }
                         }, LinearLayout.LayoutParams(-2, dp(40)))
                     }
-                    row.addView(LinearLayout(activity).apply {
+                    val body = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         addView(header)
                         addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
-                    }, LinearLayout.LayoutParams(0, -1, 1f))
+                    }
+                    detailPanel = null
+                    if (!glassTabs) row.addView(body, LinearLayout.LayoutParams(0, -1, 1f))
+                    else if (fullScreen && GlowDetailPanel.suits(content)) {
+                        // A page of settings keeps its rows on the left; a glass panel on the right explains the focused one.
+                        val panel = GlowDetailPanel(activity).also { detailPanel = it }
+                        row.addView(LinearLayout(activity).apply {
+                            addView(body, LinearLayout.LayoutParams(0, -1, 0.44f))
+                            addView(panel, LinearLayout.LayoutParams(0, -1, 0.56f).apply {
+                                setMargins(dp(10), dp(18), dp(22), dp(18))
+                            })
+                        }, LinearLayout.LayoutParams(-1, 0, 1f))
+                        if (!detailListening) {
+                            detailListening = true
+                            dialog.window?.decorView?.viewTreeObserver?.addOnGlobalFocusChangeListener { _, focused -> detailPanel?.show(focused) }
+                        }
+                        content.post { panel.show(dialog.currentFocus) }
+                    } else row.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
                 }
                 pageContent = content
             }
             if (!dialog.isShowing) {
                 dialog.window?.apply {
                     if(fullScreen) {
-                        setBackgroundDrawable(ColorDrawable(Color.rgb(12,17,25)))
+                        setBackgroundDrawable(if (OrbitPalette.glass) GlowBackdrop(OrbitThemes.current()) else ColorDrawable(OrbitPalette.window))
                         setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT)
                         if(Build.VERSION.SDK_INT>=30) {
                             setDecorFitsSystemWindows(false)
                             attributes=attributes.apply { setFitInsetsTypes(0) }
                         }
-                        decorView.setBackgroundColor(Color.rgb(12,17,25))
+                        if (OrbitPalette.glass) decorView.background = GlowBackdrop(OrbitThemes.current()) else decorView.setBackgroundColor(OrbitPalette.window)
                         clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                         addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
                     }
@@ -544,7 +667,7 @@ object EmulatorSettings {
                     frame.layoutParams=frame.layoutParams.apply { height=(activity.resources.displayMetrics.heightPixels*0.60f).toInt() }
                     dialog.window?.apply {
                         setLayout((activity.resources.displayMetrics.widthPixels*0.94f).toInt(),WindowManager.LayoutParams.WRAP_CONTENT)
-                        setBackgroundDrawable(GradientDrawable().apply { setColor(Color.rgb(19,27,39));cornerRadius=24*activity.resources.displayMetrics.density })
+                        setBackgroundDrawable(GradientDrawable().apply { setColor(OrbitPalette.panel);cornerRadius=24*activity.resources.displayMetrics.density })
                         addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);attributes=attributes.apply { dimAmount=0.35f }
                     }
                 }
@@ -715,7 +838,7 @@ object EmulatorSettings {
         val panel=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL }
         panel.addView(TextView(activity).apply {
             text="Y to ${if(showHidden) "hide or restore" else "hide"}"
-            textSize=12f;setTextColor(Color.rgb(148,161,180));setPadding(20,8,20,12)
+            textSize=12f;setTextColor(OrbitPalette.muted);setPadding(20,8,20,12)
         })
         if(profiles.isEmpty())panel.addView(TextView(activity).apply { text="No visible emulators for this system.";setTextColor(Color.WHITE);setPadding(20,12,20,12) })
         panel.addView(rows.view,LinearLayout.LayoutParams(-1,0,1f))

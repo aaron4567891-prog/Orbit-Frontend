@@ -14,6 +14,22 @@ object NavigationTabs {
         KeyEvent.KEYCODE_BUTTON_R1 -> 1
         else -> 0
     }
+
+    private const val HOLD_DELAY_MS = 350L
+    private const val HOLD_STEP_MS = 170L
+    private var lastStep = 0L
+
+    /**
+     * Whether a shoulder button's press moves the tabs one step: when pressed, then, held, after a short wait
+     * and at a steady pace, so holding it runs through every tab without racing past them.
+     */
+    fun steps(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN || event.isCanceled) return false
+        if (event.repeatCount == 0) { lastStep = event.eventTime; return true }
+        if (event.eventTime - event.downTime < HOLD_DELAY_MS || event.eventTime - lastStep < HOLD_STEP_MS) return false
+        lastStep = event.eventTime
+        return true
+    }
     fun openMain(activity: Activity, tab: Int) {
         activity.startActivity(Intent(activity, MainActivity::class.java).putExtra("navigationTab", tab)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))

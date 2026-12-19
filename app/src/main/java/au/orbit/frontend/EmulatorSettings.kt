@@ -49,6 +49,30 @@ object EmulatorSettings {
         }
         private val content = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         private val buttons = mutableListOf<Button>()
+        private var titles = emptyList<String>()
+        /** What a row says in the glow look: the state under its name, what it does for the glass panel, and whether it opens a page. */
+        class Info(val state: String = "", val about: String = "", val opens: Boolean = false)
+        /**
+         * Set before [populate], the glow look draws the rows as its settings rows and the glass panel beside the
+         * page explains the selected one.
+         */
+        var describe: ((Int) -> Info)? = null
+        private val described get() = describe != null && OrbitPalette.glass
+        private fun rowText(index: Int, label: String): CharSequence {
+            val info = describe?.takeIf { described }?.invoke(index) ?: return label
+            if (info.state.isBlank()) return label
+            // The state on a second, smaller line in the accent, as the settings rows show it.
+            return android.text.SpannableStringBuilder(label).append("\n").also { text ->
+                val start = text.length
+                text.append(info.state)
+                text.setSpan(android.text.style.RelativeSizeSpan(0.76f), start, text.length, 0)
+                text.setSpan(android.text.style.ForegroundColorSpan(DeckStyle.ACCENT), start, text.length, 0)
+            }
+        }
+        private fun showDetail(index: Int) {
+            val info = describe?.takeIf { described }?.invoke(index) ?: return
+            GlowDetailPanel.find(view.rootView)?.showText(titles.getOrElse(index) { "" }.removePrefix("✓  ").trim(), info.about, info.state)
+        }
         private var cursor = 0
         val selectedIndex get()=cursor
         var onLongPress:((Int)->Unit)?=null
@@ -82,10 +106,18 @@ object EmulatorSettings {
             revealAnimation?.cancel()
             content.removeAllViews(); buttons.clear()
             cursor = 0
+            titles = labels
+            view.tag = if (described) GlowDetailPanel.DESCRIBED else null
             labels.forEachIndexed { index, label ->
                 val row = Button(activity).apply {
-                    text = label; isAllCaps = false; gravity = android.view.Gravity.CENTER_VERTICAL
-                    textSize = 16f; setTextColor(Color.WHITE)
+                    text = rowText(index, label); isAllCaps = false; gravity = android.view.Gravity.CENTER_VERTICAL
+                    if (described) {
+                        minHeight = dp(56)
+                        if (describe?.invoke(index)?.opens == true) {
+                            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, GlowStyle.ArrowMark(activity.resources.displayMetrics.density), null)
+                        }
+                    }
+                    textSize = 16f; setTextColor(GlowStyle.ink())
                     backgroundTintList = null
                     background = GradientDrawable().apply {
                         setColor(Color.TRANSPARENT)
@@ -129,7 +161,8 @@ object EmulatorSettings {
                 paint(previous)
                 paint(index)
             }
-            if (view.isAttachedToWindow) onSelection(row.text.toString())
+            if (view.isAttachedToWindow) onSelection(titles.getOrElse(index) { row.text.toString() })
+            showDetail(index)
             if (row.height == 0 || view.height == 0) {
                 row.post { if (view.isAttachedToWindow && cursor == index) reveal(row, animate = false) }
             } else {
@@ -159,9 +192,12 @@ object EmulatorSettings {
             }
         }
         fun updateLabels(labels: List<String>) {
+            titles = labels
             labels.forEachIndexed { index, label -> buttons.getOrNull(index)?.let { row ->
-                if(row.text.toString()!=label)row.text=label
+                val shown = rowText(index, label)
+                if(row.text.toString()!=shown.toString())row.text=shown
             } }
+            showDetail(cursor)
             view.contentDescription=buttons.getOrNull(cursor)?.text
         }
         fun handle(key: Int, event: KeyEvent): Boolean {
@@ -186,7 +222,7 @@ object EmulatorSettings {
     class MenuWindow(
         override val activity: Activity,
         private val compact: Boolean = false,
-        private val fullScreen: Boolean = false,
+        internal val fullScreen: Boolean = false,
         override val smoothSelection: Boolean = false
     ) : PageHost {
         private val browse=MenuBrowseState()
@@ -292,30 +328,30 @@ object EmulatorSettings {
             // The glow look lays the sections out as a tab bar across the top, between the shoulder buttons.
             val glass = OrbitPalette.glass
             glassTabs = glass
-            val strip = if (glass) LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_HORIZONTAL } else null
+            // As in Winhanced, the shoulder marks stand right beside the first and last tabs, the group centred.
+            val strip = if (glass) LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER } else null
+            fun shoulder(name: String) = TextView(activity).apply {
+                text = name; textSize = 10f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
+                gravity = android.view.Gravity.CENTER
+                background = GradientDrawable().apply { setColor(Color.rgb(24, 27, 36)); cornerRadius = dp(6).toFloat() }
+            }
+            strip?.addView(shoulder("L1"), LinearLayout.LayoutParams(dp(30), dp(19)).apply { marginEnd = dp(8) })
             val column = LinearLayout(activity).apply {
                 if (glass) {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = android.view.Gravity.CENTER
                     setPadding(dp(18), 0, dp(18), 0)
                     background = android.graphics.drawable.LayerDrawable(arrayOf(
-                        ColorDrawable(Color.argb(60, 0, 0, 0)), ColorDrawable(Color.argb(40, 255, 255, 255)))).apply {
+                        ColorDrawable(GlowStyle.shade(60)), ColorDrawable(Color.argb(40, 255, 255, 255)))).apply {
                         setLayerGravity(1, android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL)
                         setLayerHeight(1, dp(1))
                     }
-                    fun shoulder(name: String) = TextView(activity).apply {
-                        text = name; textSize = 10f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
-                        gravity = android.view.Gravity.CENTER
-                        background = GradientDrawable().apply { setColor(Color.rgb(24, 27, 36)); cornerRadius = dp(6).toFloat() }
-                    }
-                    addView(shoulder("L1"), LinearLayout.LayoutParams(dp(30), dp(19)).apply { marginEnd = dp(10) })
                     addView(HorizontalScrollView(activity).apply {
                         isHorizontalScrollBarEnabled = false
                         isFocusable = false
                         isFillViewport = true
                         addView(strip, FrameLayout.LayoutParams(-2, -1))
                     }, LinearLayout.LayoutParams(0, -1, 1f))
-                    addView(shoulder("R1"), LinearLayout.LayoutParams(dp(30), dp(19)).apply { marginStart = dp(10) })
                     return@apply
                 }
                 orientation = LinearLayout.VERTICAL
@@ -329,7 +365,7 @@ object EmulatorSettings {
             }
             sidebarTabs = labels.mapIndexed { index, label ->
                 if (strip != null) return@mapIndexed TextView(activity).apply {
-                    text = label; textSize = 14f; setTextColor(Color.WHITE)
+                    text = label; textSize = 14f; setTextColor(GlowStyle.ink())
                     gravity = android.view.Gravity.CENTER
                     isSingleLine = true
                     setPadding(dp(11), 0, dp(11), 0)
@@ -339,7 +375,7 @@ object EmulatorSettings {
                     strip.addView(this, LinearLayout.LayoutParams(-2, -1))
                 }
                 TextView(activity).apply {
-                    text = label; textSize = 14f; setTextColor(Color.WHITE)
+                    text = label; textSize = 14f; setTextColor(GlowStyle.ink())
                     gravity = if (OrbitPalette.filledRows) android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
                         else android.view.Gravity.CENTER
                     isSingleLine = true
@@ -354,6 +390,23 @@ object EmulatorSettings {
                     column.addView(this, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(4) })
                 }
             }
+            strip?.addView(shoulder("R1"), LinearLayout.LayoutParams(dp(30), dp(19)).apply { marginStart = dp(8) })
+            // Every tab stays on screen, as Winhanced's do: when they are too wide together, their text and spacing shrink to fit.
+            strip?.let { row -> (row.parent as? android.view.View)?.post {
+                val room = (row.parent as android.view.View).width
+                val marks = dp(2 * (30 + 8))
+                row.measure(android.view.View.MeasureSpec.UNSPECIFIED, android.view.View.MeasureSpec.UNSPECIFIED)
+                val wanted = row.measuredWidth - marks
+                // That measure was only to learn the width; the row is laid out again at its real size.
+                row.requestLayout()
+                if (room <= 0 || wanted <= 0 || wanted + marks <= room) return@post
+                val scale = ((room - marks).toFloat() / wanted * 0.98f).coerceIn(0.6f, 1f)
+                sidebarTabs.forEach { tab ->
+                    tab.textSize = 14f * scale
+                    val pad = (dp(11) * scale).toInt()
+                    tab.setPadding(pad, 0, pad, 0)
+                }
+            } }
             sidebarView = column
             dialog.window?.decorView?.viewTreeObserver?.addOnGlobalFocusChangeListener { _, focused ->
                 if (focused == null || focused in sidebarTabs) return@addOnGlobalFocusChangeListener
@@ -370,6 +423,22 @@ object EmulatorSettings {
                     .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
             }
         }
+        /** Redraws the window in the theme's current colours, after Ember's background or accent changes. */
+        fun restyle() {
+            if (!glassTabs) return
+            val theme = OrbitThemes.current()
+            dialog.window?.apply { setBackgroundDrawable(GlowBackdrop(theme)); decorView.background = GlowBackdrop(theme) }
+            (sidebarView?.background as? android.graphics.drawable.LayerDrawable)?.let { band ->
+                (band.getDrawable(0) as? ColorDrawable)?.color = GlowStyle.shade(60)
+                band.invalidateSelf()
+            }
+            paintSidebar()
+            fun invalidateAll(view: android.view.View) {
+                view.invalidate()
+                (view as? android.view.ViewGroup)?.let { group -> for (i in 0 until group.childCount) invalidateAll(group.getChildAt(i)) }
+            }
+            dialog.window?.decorView?.let(::invalidateAll)
+        }
         private fun paintSidebar() {
             val density = activity.resources.displayMetrics.density
             sidebarTabs.forEachIndexed { index, tab ->
@@ -377,7 +446,7 @@ object EmulatorSettings {
                     // The open tab is bold over a short accent bar; a faint pill shows when the bar itself has focus.
                     val chosen = index == sidebarIndex
                     tab.typeface = if (chosen) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
-                    tab.setTextColor(if (chosen) Color.WHITE else Color.argb(205, 255, 255, 255))
+                    tab.setTextColor(if (chosen) GlowStyle.ink() else GlowStyle.ink(205))
                     val focused = tab.hasFocus()
                     tab.background = if (!chosen) null else object : android.graphics.drawable.Drawable() {
                         private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
@@ -447,7 +516,7 @@ object EmulatorSettings {
             val onSidebar = sidebarTabs.any { it.hasFocus() }
             val shoulder = NavigationTabs.direction(key)
             if (shoulder != 0) {
-                if (down) chooseSidebar((sidebarIndex + shoulder + sidebarTabs.size) % sidebarTabs.size, hold = onSidebar)
+                if (NavigationTabs.steps(event)) chooseSidebar((sidebarIndex + shoulder + sidebarTabs.size) % sidebarTabs.size, hold = onSidebar)
                 return true
             }
             // Along a tab bar the tabs run left to right and the page is below; beside a sidebar they run down and it is to the right.
@@ -495,10 +564,22 @@ object EmulatorSettings {
         private var goBack: () -> Unit = { dialog.dismiss() }
         private var keys: (Int, KeyEvent) -> Boolean = { _, _ -> false }
         private var handledBackDown: Long? = null
+        /** The page an A press went down on, so its release can't also choose something on a page it opened. */
+        private var confirmDown: Pair<Long, Int>? = null
         init {
             dialog.setOnDismissListener { DualScreenCoordinator.refreshMedia() }
+            if (fullScreen) HolidaySnow.cover(dialog.window)
             dialog.setOnKeyListener { _, key, event ->
                 if(key==KeyEvent.KEYCODE_BUTTON_START && activity is MainActivity && activity.handleStartShortcut(event))return@setOnKeyListener true
+                if (key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) confirmDown = event.downTime to revision
+                    else if (event.action == KeyEvent.ACTION_UP) {
+                        val pressedHere = confirmDown == event.downTime to revision
+                        confirmDown = null
+                        // A press that opened this page lets go on it: that release is not a choice.
+                        if (!pressedHere) return@setOnKeyListener true
+                    }
+                }
                 sidebarKey(key, event)?.let { return@setOnKeyListener it }
                 if(fullScreen && (key==KeyEvent.KEYCODE_BUTTON_B || key==KeyEvent.KEYCODE_BACK)) {
                     if(event.action==KeyEvent.ACTION_DOWN && keys(key,event))handledBackDown=event.downTime
@@ -510,7 +591,7 @@ object EmulatorSettings {
                 }
                 val direction = NavigationTabs.direction(key)
                 if (direction != 0 && onShoulder != null) {
-                    if (event.action == KeyEvent.ACTION_DOWN) onShoulder?.invoke(direction)
+                    if (NavigationTabs.steps(event)) onShoulder?.invoke(direction)
                     return@setOnKeyListener true
                 }
                 when (key) {
@@ -520,7 +601,77 @@ object EmulatorSettings {
                 }
             }
         }
+        /** Pages opened in Ember's glass panel from a setting in the list, each one's Back, the first one's last. */
+        private val nestedBacks = ArrayList<() -> Unit>()
+        /** The setting the first of them was opened from, and the list's own Back and keys while they are open. */
+        private var nestedFrom: android.view.View? = null
+        private var outerBack: () -> Unit = {}
+        private var outerKeys: (Int, KeyEvent) -> Boolean = { _, _ -> false }
+        /** Set while a panel page's Back runs, so the page it goes back to is not stacked again. */
+        private var nestReturning = false
+
+        /**
+         * In Ember, a page opened from a setting in the list opens in the glass panel beside the list, under the
+         * setting's name, rather than in place of the list. Whole pages of settings always fill the window.
+         */
+        private fun nestPage(panel: GlowDetailPanel, title: String, content: android.view.View, back: () -> Unit,
+            handle: (Int, KeyEvent) -> Boolean) {
+            browse.page(title);register(this)
+            revision++
+            if (nestedBacks.isEmpty()) { nestedFrom = dialog.currentFocus; outerBack = goBack; outerKeys = keys }
+            if (nestReturning) nestReturning = false else nestedBacks += back
+            content.setBackgroundColor(Color.TRANSPARENT)
+            goBack = ::leaveNested
+            // Left leaves the panel for the list, unless the page uses it.
+            keys = { key, event ->
+                handle(key, event) || (key == KeyEvent.KEYCODE_DPAD_LEFT && dialog.currentFocus !is android.widget.EditText).also { left ->
+                    if (left && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) leaveNested()
+                }
+            }
+            panel.openView(title, content)
+            if (!content.hasFocus()) content.requestFocus()
+        }
+
+        private fun leaveNested() {
+            if (nestedBacks.size > 1) {
+                val back = nestedBacks.removeAt(nestedBacks.lastIndex)
+                nestReturning = true
+                try { back() } finally { nestReturning = false }
+                return
+            }
+            val from = nestedFrom
+            val back = nestedBacks.lastOrNull() ?: {}
+            closeNested()
+            // Back at the setting it was opened from; if that has gone, the page's own Back finds the way.
+            if (from != null && from.isAttachedToWindow) { from.requestFocus(); detailPanel?.show(from) } else back()
+        }
+
+        private fun closeNested() {
+            if (nestedBacks.isEmpty() && nestedFrom == null) return
+            detailPanel?.closeNested()
+            goBack = outerBack; keys = outerKeys
+            nestedBacks.clear(); nestedFrom = null
+            revision++
+        }
+
+        /** Set while a setting's page is drawn into Ember's panel only to show it, with the list keeping the selection. */
+        var previewOnly = false
+
         fun page(title: String, content: android.view.View, backLabel: String = "Back", back: () -> Unit = { dialog.dismiss() }, handle: (Int, KeyEvent) -> Boolean = { _, _ -> false }) {
+            val panel = detailPanel?.takeIf { it.isAttachedToWindow }
+            if (previewOnly) {
+                if (panel != null && glassTabs && content.tag != GlowDetailPanel.SETTINGS_PAGE) {
+                    content.setBackgroundColor(Color.TRANSPARENT)
+                    panel.openView(title, content)
+                }
+                return
+            }
+            if (panel != null && glassTabs && content.tag != GlowDetailPanel.SETTINGS_PAGE && content !== pageContent &&
+                (pageContent?.hasFocus() == true || panel.hasFocus())) {
+                nestPage(panel, title, content, back, handle)
+                return
+            }
+            nestedBacks.clear(); nestedFrom = null; nestReturning = false
             browse.page(title);register(this)
             revision++
             goBack = back; keys = handle
@@ -580,8 +731,9 @@ object EmulatorSettings {
                         gravity = android.view.Gravity.CENTER_VERTICAL
                         setPadding(dp(18), dp(10), dp(12), dp(4))
                         addView(TextView(activity).apply {
-                            text = title; textSize = 21f; setTextColor(Color.WHITE)
-                            typeface = android.graphics.Typeface.DEFAULT_BOLD; isSingleLine = true
+                            // Winhanced names a settings page in a quieter, medium-weight title.
+                            text = title; textSize = if (glassTabs) 18f else 21f; setTextColor(GlowStyle.ink())
+                            typeface = if (glassTabs) GlowStyle.MEDIUM else android.graphics.Typeface.DEFAULT_BOLD; isSingleLine = true
                             ellipsize = android.text.TextUtils.TruncateAt.END
                         }, LinearLayout.LayoutParams(0, -2, 1f))
                         // The glow look names Back in its hint strip instead.
@@ -740,10 +892,12 @@ object EmulatorSettings {
     fun showForGame(window: MenuWindow, system: SystemSpec, game: Game, back: () -> Unit = { window.dialog.dismiss() }) {
         showPlayers(window, system, {}, back, game)
     }
-    fun showIn(window: MenuWindow, catalogue: List<SystemSpec>, changed: () -> Unit = {}, back: () -> Unit = { window.dialog.dismiss() }) =
-        showIn(window as PageHost, catalogue, changed, back)
+    fun showIn(window: MenuWindow, catalogue: List<SystemSpec>, changed: () -> Unit = {}, back: () -> Unit = { window.dialog.dismiss() },
+        title: String = "Choose system for emulator") =
+        showIn(window as PageHost, catalogue, changed, back, title)
 
-    internal fun showIn(window: PageHost, catalogue: List<SystemSpec>, changed: () -> Unit = {}, back: () -> Unit) {
+    internal fun showIn(window: PageHost, catalogue: List<SystemSpec>, changed: () -> Unit = {}, back: () -> Unit,
+        title: String = "Choose system for emulator") {
         val activity = window.activity
         val sorted = catalogue.sortedBy { it.title.lowercase() }
         if (sorted.isEmpty()) {
@@ -752,14 +906,31 @@ object EmulatorSettings {
         }
         val panel = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val search = EditText(activity).apply { hint = "Search systems"; setSingleLine(); keepKeyboardInline() }
+        if (OrbitPalette.glass) search.apply {
+            // A glass search box, as Winhanced's "Find a game".
+            val density = activity.resources.displayMetrics.density
+            background = GradientDrawable().also { OrbitPalette.glassRow(it, false, density) }
+            setTextColor(GlowStyle.ink()); setHintTextColor(GlowStyle.ink(170)); textSize = 15f
+            setPadding((16 * density).toInt(), (10 * density).toInt(), (16 * density).toInt(), (10 * density).toInt())
+        }
         val rows = Rows(activity,onSelection=window::selectCompanionOption)
-        panel.addView(search); panel.addView(rows.view, LinearLayout.LayoutParams(-1, 0, 1f))
+        panel.addView(search, LinearLayout.LayoutParams(-1, -2).apply { if (OrbitPalette.glass) bottomMargin = (8 * activity.resources.displayMetrics.density).toInt() })
+        panel.addView(rows.view, LinearLayout.LayoutParams(-1, 0, 1f))
+        val repository = EmulatorProfileRepository(activity)
+        var matches = sorted
+        rows.describe = { index ->
+            val system = matches[index]
+            val chosen = runCatching { repository.selected(system)?.let { shownName(activity, it) } }.getOrNull()
+            Rows.Info(chosen ?: "Not chosen", "Choose the emulator that opens ${system.title} games. A game can have its own from its page.", opens = true)
+        }
         fun filter(query: String) {
-            val matches = sorted.filter { it.title.contains(query, true) || it.id.contains(query, true) }
+            matches = sorted.filter { it.title.contains(query, true) || it.id.contains(query, true) }
             rows.populate(matches.map { it.title }) { index ->
                 val scroll = rows.view.scrollY
                 showPlayers(window, matches[index], changed, {
-                    window.showPage("Choose system for emulator", panel, back = back, handle = rows::handle)
+                    // Back on the list, the system shows the emulator just chosen.
+                    rows.updateLabels(matches.map { it.title })
+                    window.showPage(title, panel, back = back, handle = rows::handle)
                     rows.focus(index); rows.view.post { rows.view.scrollTo(0, scroll) }
                 })
             }
@@ -769,8 +940,16 @@ object EmulatorSettings {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { filter(s.toString()) }
             override fun afterTextChanged(s: Editable?) {}
         })
-        filter(""); window.showPage("Choose system for emulator", panel, back = back, handle = rows::handle)
+        filter(""); window.showPage(title, panel, back = back, handle = rows::handle)
         rows.view.post { rows.focus(0) }
+    }
+    /** An emulator's name to show: some carry their app's package name, so the app's own label stands in for it. */
+    private fun shownName(activity: Activity, profile: EmulatorProfile): String {
+        val name = profile.name
+        if (!name.matches(Regex("[a-z][a-z0-9_]*(\\.[A-Za-z0-9_]+)+"))) return name
+        return runCatching {
+            activity.packageManager.getApplicationLabel(activity.packageManager.getApplicationInfo(name, 0)).toString()
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: name
     }
     private fun showPlayers(window: PageHost, system: SystemSpec, changed: () -> Unit, back: () -> Unit, game: Game? = null, showHidden:Boolean=false) {
         val activity=window.activity
@@ -799,7 +978,7 @@ object EmulatorSettings {
                 .onSuccess { refresh() }.onFailure { Toast.makeText(activity,"Could not save visibility",Toast.LENGTH_SHORT).show() }
         }
         fun profileLabel(profile:EmulatorProfile,core:Boolean)=
-            "${if(core) "        " else ""}${if(profile.id==selected) "✓  " else ""}${if(core) EmulatorGroups.coreLabel(profile) else profile.name}" +
+            "${if(core) "        " else ""}${if(profile.id==selected) "✓  " else ""}${if(core) EmulatorGroups.coreLabel(profile) else shownName(activity, profile)}" +
             "${if(!installed.getValue(profile)) " · Not installed" else ""}${if(InstalledEmulators.hidden(activity,profile)) " · Hidden" else ""}"
         fun labels()=(if(game==null)emptyList() else listOf("${if(selected==null) "✓  " else ""}Use system default")) +
             listRows().map { row -> when(row) {
@@ -811,6 +990,18 @@ object EmulatorSettings {
                 }
             } } +
             listOf(if(showHidden) "Hide hidden entries" else "Show hidden entries")
+        rows.describe = { index ->
+            val row = listRows().getOrNull(index - offset)
+            when {
+                index < offset -> Rows.Info(about = "Open ${game?.title ?: "this game"} with the emulator chosen for ${system.title}.")
+                row is EmulatorGroups.Row.Toggle -> Rows.Info(about = "${row.build.label} runs cores. A shows or hides them; choose a core to use it.")
+                row is EmulatorGroups.Row.Choose -> Rows.Info(
+                    state = if (!installed.getValue(row.profile)) "Not installed" else if (row.profile.id == selected) "Chosen" else "",
+                    about = if (!installed.getValue(row.profile)) "Install ${row.profile.name} to choose it. Y hides it from this list."
+                        else "A makes this the emulator for ${game?.title ?: "${system.title} games"}. Y hides it from this list.")
+                else -> Rows.Info(about = "Show or hide the emulators you have hidden with Y.")
+            }
+        }
         lateinit var choose:(Int)->Unit
         fun repopulate(focus:Int) { rows.populate(labels(),choose); rows.focus(focus) }
         choose = choose@{ index ->
@@ -840,7 +1031,7 @@ object EmulatorSettings {
             text="Y to ${if(showHidden) "hide or restore" else "hide"}"
             textSize=12f;setTextColor(OrbitPalette.muted);setPadding(20,8,20,12)
         })
-        if(profiles.isEmpty())panel.addView(TextView(activity).apply { text="No visible emulators for this system.";setTextColor(Color.WHITE);setPadding(20,12,20,12) })
+        if(profiles.isEmpty())panel.addView(TextView(activity).apply { text="No visible emulators for this system.";setTextColor(GlowStyle.ink());setPadding(20,12,20,12) })
         panel.addView(rows.view,LinearLayout.LayoutParams(-1,0,1f))
         window.showPage(if(game==null) "${system.title} emulator" else "${game.title} · Emulator",panel,if(game==null) "← Back" else "Close",back) { key,event ->
             if(key==KeyEvent.KEYCODE_BUTTON_Y) {

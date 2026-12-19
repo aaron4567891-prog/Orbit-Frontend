@@ -31,8 +31,16 @@ open class MainActivity : Activity() {
     }
     private var gameMediaRoot:View?=null
     private var gameMediaSurface:GameMediaSurface?=null
+    /** Ember's Home while it is on screen, which tells the second screen what is selected, as the systems and games do. */
+    private val shownGlowHome get() =
+        glowHome?.takeIf { ready && !showingCompanion && activeTab==0 && !library && !scanning && it.isShown }
+    /** A settings window is open on either screen: the second screen stops the game's video and shows the settings card. */
+    private val settingsOpen get() = startMenu?.isShowing == true || EmulatorSettings.menuVisible(this)
     fun companionSelection(): Pair<SystemSpec,Game>? =
-        if(ready && !showingCompanion && activeTab==0 && library && !scanning &&
+        // Settings, the Theatre and PS Remote Play show no game, so no game's video plays behind them.
+        if(settingsOpen || openShelf!=null) null
+        else if(shownGlowHome!=null) shownGlowHome?.focusedGame
+        else if(ready && !showingCompanion && activeTab==0 && library && !scanning &&
             !EmulatorSettings.menuVisible(this) && activeSplitTileMenu()?.shortcutSelected!=true)
             games.getOrNull(gameCursor)?.let { system to it } else null
     internal fun adjacentGames(game: Game): List<Game> {
@@ -43,7 +51,9 @@ open class MainActivity : Activity() {
         }
     }
     fun refreshCompanionMedia(refresh:Boolean=false) { companionPanel?.refreshMedia(refresh) }
-    internal fun preloadCompanionGame(system:SystemSpec,game:Game) { companionPanel?.preloadGame(system,game) }
+    internal fun preloadCompanionGame(system:SystemSpec,game:Game,loaded:(() -> Unit)?=null) {
+        companionPanel?.preloadGame(system,game,loaded) ?: loaded?.invoke()
+    }
     internal fun showCompanionGame(system:SystemSpec,game:Game) { companionPanel?.showGame(system,game) }
     internal fun previewCompanionBackground(system: SystemSpec, game: Game) {
         companionPanel?.previewWheelBackground(system, game)
@@ -58,6 +68,9 @@ open class MainActivity : Activity() {
         if(!ready || showingCompanion || scanning)return null
         EmulatorSettings.companionBrowse(this)?.let { return it }
         activeSplitTileMenu()?.shortcutBrowse()?.let { return it }
+        // An open shelf shows its own card, as its tile on Home does.
+        openShelf?.let { return shelfBrowse(it.second) }
+        shownGlowHome?.let { home -> glowHomeBrowse(home)?.let { return it } }
         if((activeTab==0 && !library) || activeTab==3) {
             if (activeTab == 0 && artworkBrowseSystem == retroAchievementsSystem) {
                 return CompanionBrowse("retroachievements", retroAchievementsSystem.title,
@@ -82,6 +95,33 @@ open class MainActivity : Activity() {
         if(activeTab==3)return CompanionBrowse("themes","Themes","Choose a look for your collection",iconResource=R.drawable.ic_companion_artwork)
         return null
     }
+
+    /** The second screen's card for Ember's Home tiles: a system's picture, or the icon and name of the other tiles. */
+    private fun glowHomeBrowse(home: GlowHomeView): CompanionBrowse? {
+        home.focusedSystem?.let { spec ->
+            val theme = OrbitThemes.current()
+            return CompanionBrowse("system/${spec.id}/${theme.id}/${theme.hashCode()}", spec.title,
+                "${pages[spec.id]?.games?.size ?: 0} games", system = spec)
+        }
+        home.focusedSetting?.let { index ->
+            val name = glowSettings.getOrNull(index)?.first ?: return null
+            return CompanionBrowse("glowSettings/$index", name, "Settings", iconResource = R.drawable.ic_companion_settings)
+        }
+        return when (home.focusedLibraryTile) {
+            GlowHomeView.ALL_GAMES -> CompanionBrowse("glowAllGames", "All Games",
+                "${populated.sumOf { pages[it.id]?.games?.size ?: 0 }} games", iconResource = R.drawable.ic_companion_search)
+            GlowHomeView.THEATRE -> shelfBrowse(0)
+            GlowHomeView.REMOTE_PLAY -> shelfBrowse(1)
+            GlowHomeView.APPS -> CompanionBrowse("glowApps", "Apps", "Android apps", iconResource = R.drawable.ic_companion_apps)
+            else -> null
+        }
+    }
+
+    /** The second screen's card for a shelf: 0 the Theatre, 1 PS Remote Play. */
+    private fun shelfBrowse(shelf: Int) = if (shelf == 0)
+        CompanionBrowse("glowTheatre", "Theatre", "${shelfApps(0).size} video apps", iconResource = R.drawable.ic_companion_display)
+    else CompanionBrowse("glowRemotePlay", "PS Remote Play", "Play your PlayStation from here",
+        icon = getDrawable(R.drawable.glow_playstation), iconResource = R.drawable.ic_companion_display)
 
     private fun discardViews() {
         systemArtworkSelection.clear()
@@ -880,13 +920,39 @@ open class MainActivity : Activity() {
      * What the Theatre holds, by name: the services above (the app when installed, otherwise its site) and
      * any other installed app Android marks as a video app.
      */
+    /**
+     * Each shelf's apps, kept once found: finding them asks Android for every installed app, too slow to do on
+     * every step across the tabs. They are found afresh in the background each time Orbit comes back to the front.
+     */
+    private val shelfCache = arrayOfNulls<List<GlowTheatreView.App>>(2)
+    private fun shelfApps(shelf: Int) = shelfCache[shelf] ?: (if (shelf == 0) theatreApps() else remotePlayApps()).also { shelfCache[shelf] = it }
+    private fun prepareShelves() {
+        if (!DeckStyle.glow(OrbitThemes.current())) return
+        Thread {
+            val found = runCatching { listOf(theatreApps(), remotePlayApps()) }.getOrNull() ?: return@Thread
+            runOnUiThread { shelfCache[0] = found[0]; shelfCache[1] = found[1] }
+        }.start()
+    }
+
+    /** An app's icon painted once into a picture, so a shelf draws it in one step rather than rebuilding its layers each frame. */
+    private fun flatIcon(icon: android.graphics.drawable.Drawable?): android.graphics.drawable.Drawable? {
+        icon ?: return null
+        return runCatching {
+            val size = 192
+            val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+            icon.setBounds(0, 0, size, size)
+            icon.draw(android.graphics.Canvas(bitmap))
+            android.graphics.drawable.BitmapDrawable(resources, bitmap).apply { isFilterBitmap = true }
+        }.getOrDefault(icon)
+    }
+
     private fun theatreApps(): List<GlowTheatreView.App> {
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val installed = runCatching { packageManager.queryIntentActivities(launcher, 0) }.getOrDefault(emptyList())
             .filter { it.activityInfo.packageName != packageName }
         fun app(info: android.content.pm.ResolveInfo, name: String = info.loadLabel(packageManager).toString()): GlowTheatreView.App {
             val component = android.content.ComponentName(info.activityInfo.packageName, info.activityInfo.name)
-            return GlowTheatreView.App(name, runCatching { info.loadIcon(packageManager) }.getOrNull(), Color.WHITE) { AppDock.launchApp(this, component) }
+            return GlowTheatreView.App(name, flatIcon(runCatching { info.loadIcon(packageManager) }.getOrNull()), Color.WHITE) { AppDock.launchApp(this, component) }
         }
         val known = theatreServices.flatMap { it.packages }.toSet()
         val services = theatreServices.map { service ->
@@ -902,32 +968,136 @@ open class MainActivity : Activity() {
         return (services + others).sortedBy { it.name.lowercase() }
     }
 
-    /** The glow look's Theatre, over the whole screen as a tab of the library. The shoulders move to the tabs beside it. */
-    private fun showTheatre() {
-        val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-        val tabs = listOf("All Games", "Theatre") + populated.map { it.title }
-        val view = GlowTheatreView(this, OrbitThemes.current(), theatreApps(), tabs, 1, close = { dialog.dismiss() }) { step ->
-            dialog.dismiss()
-            if (step < 0) openAllGames()
-            else populated.firstOrNull()?.let { systems.indexOf(it) }?.takeIf { it >= 0 }?.let { focusedSystemIndex = it; openSystem(it) }
-        }
-        dialog.setContentView(view)
-        dialog.setOnKeyListener { _, _, event -> view.handle(event) }
-        dialog.window?.apply {
-            setBackgroundDrawable(GlowBackdrop(OrbitThemes.current()))
-            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            setWindowAnimations(0)
-            addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        }
-        dialog.show()
-        if (android.os.Build.VERSION.SDK_INT >= 30) dialog.window?.apply {
-            setDecorFitsSystemWindows(false)
-            insetsController?.let {
-                it.hide(WindowInsets.Type.systemBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    /**
+     * PlayStation Remote Play apps for the glow look's Remote Play tab. One that is installed opens straight from
+     * the tile; one that is not opens its page in the Play Store.
+     */
+    private class RemotePlayApp(val name: String, val packages: Set<String>, val labels: List<String>, val store: String)
+    private val remotePlayServices = listOf(
+        RemotePlayApp("PS Remote Play", setOf("com.playstation.remoteplay"), listOf("ps remote play"), "details?id=com.playstation.remoteplay"),
+        // PXPlay was called PSPlay before, and keeps that app's package.
+        RemotePlayApp("PXPlay", setOf("psplay.grill.com"), listOf("pxplay", "psplay"), "details?id=psplay.grill.com"),
+        RemotePlayApp("Chiaki", setOf("com.metallic.chiaki"), listOf("chiaki"), "search?q=Chiaki"))
+
+    private fun remotePlayApps(): List<GlowTheatreView.App> {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val installed = runCatching { packageManager.queryIntentActivities(launcher, 0) }.getOrDefault(emptyList())
+            .filter { it.activityInfo.packageName != packageName }
+        val blue = Color.rgb(0, 112, 209)
+        return remotePlayServices.map { service ->
+            // Found by its package, or by its name for builds published under other packages.
+            val found = installed.firstOrNull { it.activityInfo.packageName in service.packages }
+                ?: installed.firstOrNull { info -> info.loadLabel(packageManager).toString().lowercase().let { label -> service.labels.any(label::contains) } }
+            if (found != null) {
+                val component = android.content.ComponentName(found.activityInfo.packageName, found.activityInfo.name)
+                GlowTheatreView.App(service.name, flatIcon(runCatching { found.loadIcon(packageManager) }.getOrNull()), Color.WHITE) { AppDock.launchApp(this, component) }
+            } else {
+                // The official app keeps its glass mark from the front end this look follows even before it is installed.
+                val icon = if (service.name == "PS Remote Play") getDrawable(R.drawable.glow_ps_remote_play) else null
+                GlowTheatreView.App(service.name, icon, blue) {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://${service.store}"))) }
+                        .recoverCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/${service.store}"))) }
+                        .onFailure { Toast.makeText(this, "Nothing on this device can open the Play Store.", Toast.LENGTH_SHORT).show() }
+                }
             }
         }
+    }
+
+    /** The library's tabs before the systems in the glow look: every game, then the two shelves of apps. */
+    private val glowLeadTabs = listOf("All Games", "Theatre", "PS Remote Play")
+
+    /**
+     * The open shelf of apps (the Theatre or PS Remote Play) and which it is. It lies over the page in Orbit's own
+     * window, so moving between it and the library's other tabs changes the screen in one frame, as moving between
+     * systems does. Presses reach it through the page underneath.
+     */
+    private var theatre: Pair<GlowTheatreView, Int>? = null
+    private val openShelf get() = theatre?.takeIf { it.first.isAttachedToWindow && it.first.visibility == View.VISIBLE }
+    /** The one shelf, kept over the page between uses and shown or hidden, so opening it builds nothing. */
+    private var shelfView: GlowTheatreView? = null
+    private var shelfTheme: OrbitThemes.Theme? = null
+
+    private fun showTheatre() = showShelf(0)
+    private fun showRemotePlay() = showShelf(1)
+
+    /** Takes the shelf away; the library's page underneath, its tab row taking over from the shelf's, shows again. */
+    private fun closeShelf() {
+        val open = theatre ?: return
+        theatre = null
+        open.first.visibility = View.GONE
+        GlowStyle.tabsLeader = null
+        deckLibrary?.invalidate()
+        refreshMediaAfterSlide()
+    }
+
+    /** The glow look's shelves of apps ([shelf] 0 the Theatre, 1 PS Remote Play), over the whole screen as tabs of the library. */
+    private fun showShelf(shelf: Int) {
+        // With a shelf already open, moving to the other one changes it in place, as the library's tabs do.
+        openShelf?.let { open ->
+            if (open.second != shelf) {
+                theatre = open.first to shelf
+                open.first.show(shelfApps(shelf), shelf + 1, glowLeadTabs[shelf + 1])
+                refreshMediaAfterSlide()
+            }
+            return
+        }
+        closeShelf()
+        // The shelf lines its tab row up with the library's pages; opened from Home before any page has been
+        // drawn, Home's place stands in for theirs, as both fill the same part of the screen.
+        if (GlowStyle.libraryTop < 0) getSharedPreferences("glow_layout", MODE_PRIVATE).let { saved ->
+            GlowStyle.libraryTop = saved.getInt("libraryTop", -1); GlowStyle.libraryHeight = saved.getInt("libraryHeight", -1)
+        }
+        if (GlowStyle.libraryTop < 0) glowHome?.takeIf { it.isShown && it.height > 0 }?.let { home ->
+            val at = IntArray(2).also(home::getLocationOnScreen)
+            GlowStyle.libraryTop = at[1]; GlowStyle.libraryHeight = home.height
+        }
+        val tabs = glowLeadTabs + populated.map { it.title }
+        val title = glowLeadTabs[shelf + 1]
+        val theme = OrbitThemes.current()
+        val content = findViewById<ViewGroup>(android.R.id.content)
+        val view = shelfView?.takeIf { shelfTheme === theme && it.parent === content } ?: GlowTheatreView(this, theme, shelfApps(shelf), tabs,
+            shelf + 1, title, close = { if (openShelf != null) closeShelf() }, switchTab = ::stepShelf).also { made ->
+            (shelfView?.parent as? ViewGroup)?.removeView(shelfView)
+            shelfView = made; shelfTheme = theme
+            made.visibility = View.GONE
+            content.addView(made, ViewGroup.LayoutParams(-1, -1))
+        }
+        view.show(shelfApps(shelf), shelf + 1, title, tabs)
+        theatre = view to shelf
+        GlowStyle.tabsLeader = java.lang.ref.WeakReference(view)
+        // The page underneath stays drawn, so stepping back to it costs no more than stepping onto the shelf.
+        if (content.getChildAt(content.childCount - 1) !== view) view.bringToFront()
+        view.visibility = View.VISIBLE
         view.requestFocus()
+        // The game's video stops while the shelf is open.
+        refreshMediaAfterSlide()
+    }
+
+    /**
+     * Updates the second screen once the tab row has finished sliding: stopping or starting a video there runs on
+     * this same thread and would stall the slide. Steps in quick succession update it once, after the last.
+     */
+    private val shelfMediaHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val shelfMediaRefresh = Runnable { DualScreenCoordinator.refreshMedia() }
+    private fun refreshMediaAfterSlide() {
+        shelfMediaHandler.removeCallbacks(shelfMediaRefresh)
+        shelfMediaHandler.postDelayed(shelfMediaRefresh, 260L)
+    }
+
+    /** L1 or R1 on a shelf: to the other shelf in place, or out to All Games or the first system. */
+    private fun stepShelf(step: Int) {
+        val open = openShelf?.second ?: return
+        val next = open + step
+        if (next in 0..1) { showShelf(next); return }
+        // The page underneath changes and the shelf goes in the same frame. When the page the step leads to is
+        // already the one underneath (the shelf was opened from it), the shelf just goes.
+        val first = populated.firstOrNull()
+        val already = deckLibrary != null && library && activeTab == 0 &&
+            if (next < 0) allGames else !allGames && first != null && system == first
+        closeShelf()
+        if (already) return
+        if (next < 0) openAllGames()
+        else first?.let { systems.indexOf(it) }?.takeIf { it >= 0 }?.let { focusedSystemIndex = it; openSystem(it) }
     }
 
     /**
@@ -935,7 +1105,7 @@ open class MainActivity : Activity() {
      * The ones with no section have no settings in Orbit.
      */
     private val glowSettings = listOf(
-        "General" to "Appearance", "Libraries" to "Library", "Performance" to "Emulators", "Controller" to null,
+        "General" to "Appearance", "Libraries" to "Library", "Emulation" to "Emulators", "Performance" to "Performance", "Controller" to null,
         "Integrations" to "Scraping", "PC Game Streaming" to null, "Updates & Support" to "System")
 
     /** A small panel with a title and a line of text; A or B closes it. */
@@ -1019,14 +1189,14 @@ open class MainActivity : Activity() {
         // The glow look's library has the list of every game as its first tab, before the systems.
         if (deckLibrary != null && OrbitPalette.glass && populated.isNotEmpty()) {
             val current = populated.indexOf(system)
-            // The tabs run All Games, Theatre, then the systems, and wrap round.
+            // The tabs run All Games, Theatre, PS Remote Play, then the systems, and wrap round.
             if (allGames) {
                 if (step > 0) { showTheatre(); return }
                 val target = systems.indexOf(populated.last())
                 if (target >= 0) { focusedSystemIndex = target; openSystem(target) }
                 return
             }
-            if (step < 0 && current == 0) { showTheatre(); return }
+            if (step < 0 && current == 0) { showRemotePlay(); return }
             if (step > 0 && current == populated.lastIndex) { openAllGames(); return }
         }
         if (populated.size < 2) return
@@ -1096,6 +1266,8 @@ open class MainActivity : Activity() {
     }
     private val skipStartup = java.util.concurrent.atomic.AtomicBoolean(false)
     private var startupFinished = false
+    /** False while the loading screen shows, before the theme and library are read. */
+    internal val libraryShown get() = ready
     private var startupNotice: String? = null
     private lateinit var startupStatus: TextView
     private lateinit var startupProgress: ProgressLine
@@ -1219,20 +1391,56 @@ open class MainActivity : Activity() {
                     error = loaded[first.id]?.errors?.takeIf { it.isNotEmpty() }?.let { "${games.size} games · ${it.size} folder errors. Check ROM library settings." }
                     library = state?.getBoolean("library") ?: false
                     pickingSystem = systems.find { it.id == state?.getString("picking") }
-                    startupFinished = true; ready = true; scanning = false; render()
-                    // First start: offer Android's own "use Orbit as home" choice once.
-                    window.decorView.postDelayed({ if (!isDestroyed && !showingCompanion) HomeRole.askOnce(this) }, 1200L)
-                    android.util.Log.i("OrbitStartup","Library ready in ${android.os.SystemClock.elapsedRealtime()-startupBegan} ms; startupScan=$scannedOnStartup")
-                    FrontendRefreshRate.apply(this)
-                    warmTabViews()
-                    intent.takeIf { it.hasExtra("navigationTab") }?.let { navigateTab(it.getIntExtra("navigationTab", 0)); it.removeExtra("navigationTab") }
-                    DualScreenCoordinator.libraryReady()
-                    if (refreshSavedLibrary && !skipStartup.get()) libraryScanner().start()
-                    if(!scannedOnStartup)libraryRefreshWorker.execute { runCatching { prepareLaunchProfiles() } }
+                    // Ember's Home opens on the first recent game's art: it is read while the loading screen is still
+                    // up, so Home's first frame has it rather than a blank screen the pictures then fade into.
+                    warmHome {
+                        if (isDestroyed || isFinishing) return@warmHome
+                        startupFinished = true; ready = true; scanning = false; render()
+                        // The bottom screen shows Home's game now rather than at its next update.
+                        DualScreenCoordinator.refreshMedia()
+                        // The look is known only now, so the snow can start (onResume came before the theme was read).
+                        if (!showingCompanion && resumedNow) HolidaySnow.update(this, resumed = true)
+                        // First start: offer Android's own "use Orbit as home" choice once.
+                        window.decorView.postDelayed({ if (!isDestroyed && !showingCompanion) HomeRole.askOnce(this) }, 1200L)
+                        android.util.Log.i("OrbitStartup","Library ready in ${android.os.SystemClock.elapsedRealtime()-startupBegan} ms; startupScan=$scannedOnStartup")
+                        FrontendRefreshRate.apply(this)
+                        warmTabViews()
+                        intent.takeIf { it.hasExtra("navigationTab") }?.let { navigateTab(it.getIntExtra("navigationTab", 0)); it.removeExtra("navigationTab") }
+                        DualScreenCoordinator.libraryReady()
+                        if (refreshSavedLibrary && !skipStartup.get()) libraryScanner().start()
+                        if(!scannedOnStartup)libraryRefreshWorker.execute { runCatching { prepareLaunchProfiles() } }
+                    }
                 }.onFailure {
                     updateSystemsMusic()
                     showDataError(it)
                 }
+            }
+        }
+    }
+
+    private val HOME_WARM_MS = 1200L
+    /**
+     * Before Home first shows in the glow look, reads the pictures it opens on (the first recent game's fan art and
+     * logo, and the covers in view), then calls [ready]; at most [HOME_WARM_MS] later if any is slow.
+     */
+    private fun warmHome(ready: () -> Unit) {
+        val theme = OrbitThemes.current()
+        val recent = if (DeckStyle.glow(theme) && activeTab == 0 && !library) homeRecent() else emptyList()
+        if (recent.isEmpty()) { ready(); return }
+        val wanted = listOf(Triple(recent[0], "fanart", "screenshot"), Triple(recent[0], "marquee", null)) +
+            recent.take(6).map { Triple(it, "cover", "3dbox") }
+        var waiting = wanted.size + 1
+        var done = false
+        val handler = android.os.Handler(mainLooper)
+        fun finish() { if (!done) { done = true; handler.removeCallbacksAndMessages(null); ready() } }
+        handler.postDelayed(::finish, HOME_WARM_MS)
+        // The bottom screen loads the same game's fan art and video meanwhile, so it shows with Home.
+        (recent.getOrNull(homeCursor) ?: recent[0]).let { (spec, game) ->
+            DualScreenCoordinator.prepareGameArtwork(this, spec, game) { runOnUiThread { waiting--; if (waiting <= 0 && !isDestroyed) finish() } }
+        }
+        for ((entry, media, fallback) in wanted) {
+            gameLogos.artwork(entry.first, entry.second, media, fallback, Any()) {
+                runOnUiThread { waiting--; if (waiting <= 0 && !isDestroyed) finish() }
             }
         }
     }
@@ -1299,8 +1507,12 @@ open class MainActivity : Activity() {
         companionPanel?.start()
         DualScreenCoordinator.attach(this)
     }
+    /** Whether Orbit is in front, between onResume and onPause. */
+    private var resumedNow = false
     override fun onResume() {
         super.onResume()
+        resumedNow = true
+        if (!showingCompanion) prepareShelves()
         FrontendNavigationBar.apply(this)
         if (windowManager.defaultDisplay.displayId != android.view.Display.DEFAULT_DISPLAY) ThorAudioFocus.bottomScreenResumed()
         if(ready || showingCompanion)FrontendRefreshRate.apply(this)
@@ -1310,6 +1522,7 @@ open class MainActivity : Activity() {
         }
         finishPlaySession()
         updateSystemsMusic()
+        HolidaySnow.update(this, resumed = true)
         refreshLibraryDock()
         if(ready && activeTab==1)appsPanel?.resume()
         if(ready && library && activeTab==0) {
@@ -1334,8 +1547,11 @@ open class MainActivity : Activity() {
         }
     }
     override fun onPause() {
+        resumedNow = false
         pendingSplitSystemOpen=null;cancelSwapKey();artworkPanel?.pause();importedScene?.pause()
         if(!showingCompanion)DualScreenCoordinator.finishCompanionVideo()
+        // The snow stops while a game is played, and picks up again on the way back.
+        if(!showingCompanion)HolidaySnow.update(this, resumed = false)
         super.onPause()
     }
     override fun onStop() {
@@ -1345,9 +1561,21 @@ open class MainActivity : Activity() {
         DualScreenCoordinator.detach(this)
         super.onStop()
     }
-    override fun onDestroy() { systemArtworkSelection.clear();remoteSettingsDialog?.dismiss();systemsMusic.destroy();mediaTransferPanel?.destroy();scraperSettingsPanel?.destroy();themeBackdrop?.destroy();gamePreloader?.destroy();importedSystems?.destroy();importedScene?.destroy();gameLogos.destroy();companionPanel?.destroy();if(showingCompanion)DualScreenCoordinator.panelDestroyed(this);colorfulSystems?.destroy(); artworkPanel?.destroy(); discardPreparedArtwork(); appsPanel?.destroy(); skipStartup.set(true); generation++; libraryRefreshWorker.shutdownNow();worker.shutdownNow();retroAchievementsWorker.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { HolidaySnow.remove(this);systemArtworkSelection.clear();remoteSettingsDialog?.dismiss();systemsMusic.destroy();mediaTransferPanel?.destroy();scraperSettingsPanel?.destroy();themeBackdrop?.destroy();gamePreloader?.destroy();importedSystems?.destroy();importedScene?.destroy();gameLogos.destroy();companionPanel?.destroy();if(showingCompanion)DualScreenCoordinator.panelDestroyed(this);colorfulSystems?.destroy(); artworkPanel?.destroy(); discardPreparedArtwork(); appsPanel?.destroy(); skipStartup.set(true); generation++; libraryRefreshWorker.shutdownNow();worker.shutdownNow();retroAchievementsWorker.shutdownNow(); super.onDestroy() }
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-    private fun text(value: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
+    /** Gives text drawn in one of the old colours the new one in its place (keyed by colour, alpha kept). */
+    private fun recolourText(view: View, colours: Map<Int, Int>) {
+        val byColour = colours.entries.associate { (from, to) -> (from and 0xFFFFFF) to (to and 0xFFFFFF) }
+        fun walk(v: View) {
+            if (v is TextView) {
+                val colour = v.currentTextColor
+                byColour[colour and 0xFFFFFF]?.let { v.setTextColor((colour and 0xFF000000.toInt()) or it) }
+            }
+            (v as? ViewGroup)?.let { group -> for (i in 0 until group.childCount) walk(group.getChildAt(i)) }
+        }
+        walk(view)
+    }
+    private fun text(value: String, size: Float, color: Int = GlowStyle.ink()) = TextView(this).apply {
         text = value; textSize = size; setTextColor(color); setPadding(0, dp(5), 0, dp(5))
     }
     private fun surface(color: Int, stroke: Int = Color.TRANSPARENT) = GradientDrawable().apply { setColor(color); cornerRadius = dp(18).toFloat(); setStroke(dp(1), stroke) }
@@ -1360,7 +1588,7 @@ open class MainActivity : Activity() {
     private fun button(label: String, action: () -> Unit) = Button(this).apply {
         defaultFocusHighlightEnabled = false
         backgroundTintList = null
-        text = label; isAllCaps = false; setTextColor(Color.WHITE); textSize = 14f
+        text = label; isAllCaps = false; setTextColor(GlowStyle.ink()); textSize = 14f
         background = buttonSurface(false); setPadding(dp(16), dp(8), dp(16), dp(8))
         setOnFocusChangeListener { v, focus -> v.background = buttonSurface(focus) }
         setOnClickListener { action() }
@@ -2372,7 +2600,17 @@ open class MainActivity : Activity() {
 
     internal fun showBottomScreenSettings(host: MainActivity) {
         if (!ready || showingCompanion || startMenu?.isShowing == true || OrbitThemeArtwork.screen(host) != "bottom") return
-        showSettingsWindow(host, bottomOnly = true)
+        if (!OrbitPalette.glass) { showSettingsWindow(host, bottomOnly = true); return }
+        // The glow look lays the bottom screen's settings out as its other settings: a tab bar between L1 and R1,
+        // rows on the left and the glass panel explaining the selected one.
+        val menu = settingsMenuWindow(host, fullScreen = true, smoothSelection = true)
+        val tabs = listOf("General", "Media", "Customisation")
+        val toTabs = { if (!menu.focusSidebar()) menu.dialog.dismiss() }
+        menu.sidebar(tabs, 0, slideIn = false, leave = { menu.dialog.dismiss() }) { index ->
+            renderSettingsPage(menu, toTabs, bottomOnly = true, onlySection = tabs[index],
+                windowTitle = if (index == 0) "Dual screen settings" else tabs[index])
+        }
+        updateSystemsMusic()
     }
     private fun showSettingsWindow(host: Activity, bottomOnly: Boolean, onlySection: String? = null,
         title: String? = null, links: (EmulatorSettings.MenuWindow, reopen: () -> Unit) -> List<SettingsLink> = { _, _ -> emptyList() }) {
@@ -2391,6 +2629,8 @@ open class MainActivity : Activity() {
             remoteSettingsHost = host
         }
         menu.dialog.setOnDismissListener { settingsWindowClosed(menu.dialog) }
+        // The game's video on the second screen stops while settings are open.
+        DualScreenCoordinator.refreshMedia()
         return menu
     }
     private fun settingsWindowClosed(dialog:AlertDialog) {
@@ -2497,6 +2737,7 @@ open class MainActivity : Activity() {
     private fun themeApplied(keepSettings:Boolean=false) {
         themeChanged(keepSettings)
         DualScreenCoordinator.themeApplied()
+        HolidaySnow.update(this, resumed = true)
     }
     fun refreshGameMediaOptions() {
         if(ready && library)artworkPanel?.show(system,games.getOrNull(gameCursor))
@@ -2547,7 +2788,11 @@ open class MainActivity : Activity() {
     /** A link added below a single settings section, such as artwork for the focused system or game. */
     private class SettingsLink(val title: String, val description: String, val section: String? = null,
         /** When set, the row shows its value in a drop-down box and A opens the list over the row. */
-        val dropdown: Dropdown? = null, val open: () -> Unit = {})
+        val dropdown: Dropdown? = null,
+        /** Shown at the foot of the page, after every section on it, rather than among a section's own rows. */
+        val atEnd: Boolean = false,
+        /** A picture Ember's settings panel shows while the row is selected. */
+        val media: (() -> View)? = null, val open: () -> Unit = {})
 
     /** A drop-down's choices, which one is chosen, and what choosing does. */
     private class Dropdown(val items: List<String>, val selected: () -> Int, val choose: (Int) -> Unit)
@@ -2563,7 +2808,7 @@ open class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(5), dp(5), dp(5), dp(5))
             background = GradientDrawable().apply {
-                setColor(Color.argb(245, 34, 30, 33)); cornerRadius = dp(10).toFloat()
+                setColor(if (GlowStyle.light) Color.argb(248, 243, 243, 245) else Color.argb(245, 34, 30, 33)); cornerRadius = dp(10).toFloat()
                 setStroke(maxOf(1, dp(1)), Color.argb(60, 255, 255, 255))
             }
         }
@@ -2573,6 +2818,8 @@ open class MainActivity : Activity() {
             isOutsideTouchable = true
         }
         val current = dropdown.selected()
+        // The press that opened the list lets go over it; only a press that also started in the list counts.
+        var pressed = -1
         val items = dropdown.items.mapIndexed { index, label ->
             object : TextView(this) {
                 private val bar = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = accent }
@@ -2585,7 +2832,7 @@ open class MainActivity : Activity() {
                     }
                 }
             }.apply {
-                text = label; textSize = 16f; setTextColor(Color.WHITE)
+                text = label; textSize = 16f; setTextColor(GlowStyle.ink())
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), 0, dp(12), 0)
                 isFocusable = true; isFocusableInTouchMode = true; isClickable = true
@@ -2604,8 +2851,14 @@ open class MainActivity : Activity() {
                 }
                 setOnKeyListener { view, keyCode, event ->
                     when (keyCode) {
-                        KeyEvent.KEYCODE_BUTTON_A -> { if (event.action == KeyEvent.ACTION_UP) view.performClick(); true }
-                        KeyEvent.KEYCODE_BUTTON_B -> { if (event.action == KeyEvent.ACTION_UP) popup.dismiss(); true }
+                        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                            if (event.action == KeyEvent.ACTION_DOWN) { if (event.repeatCount == 0) pressed = keyCode }
+                            else if (event.action == KeyEvent.ACTION_UP && pressed == keyCode && !event.isCanceled) {
+                                pressed = -1
+                                if (keyCode == KeyEvent.KEYCODE_BUTTON_B) popup.dismiss() else view.performClick()
+                            }
+                            true
+                        }
                         // Left and Right stay in the list rather than leaving it.
                         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
                         else -> false
@@ -2659,13 +2912,26 @@ open class MainActivity : Activity() {
         }
         val detailHost=FrameLayout(this).apply { addView(detailScroll,FrameLayout.LayoutParams(-1,-1)) }
         if(popup==null) { if(!scrapingPage)settingsDetailView = detailHost else scrapingDetails=detailHost }
-        val detail = LinearLayout(this).apply {
+        // A whole page of settings fills the window; pages opened from it can open in Ember's glass panel.
+        if (popup != null) root.tag = GlowDetailPanel.SETTINGS_PAGE
+        val listDetail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             if (topTabs) setPadding(dp(12), dp(6), dp(12), dp(8))
             else setPadding(dp(20), dp(10), dp(20), dp(16))
             background = surface(OrbitPalette.detail)
         }
-        detailScroll.addView(detail)
+        detailScroll.addView(listDetail)
+        /** Where option rows go: the list, or Ember's glass panel while a setting's own options are open in it. */
+        var detail: LinearLayout = listDetail
+        /** Ember's glass panel beside the list, where a setting's own options open, as Winhanced's do. */
+        fun glassPanel(): GlowDetailPanel? =
+            if (popup?.fullScreen == true && OrbitPalette.glass && topTabs && root.isAttachedToWindow) GlowDetailPanel.find(root.rootView) else null
+        fun inPanel() = detail !== listDetail
+        var listScrollY = 0
+        /** Set while a row's page is being drawn into the panel as a preview. */
+        var previewing = false
+        var previewed: View? = null
+        val previewTask = arrayOfNulls<Runnable>(1)
         if (sidebar == null) {
             val tabBar = HorizontalScrollView(this).apply {
                 isFillViewport = true
@@ -2698,7 +2964,7 @@ open class MainActivity : Activity() {
             detailScroll.fling(0)
         }
         fun revealOption(row: View) {
-            if (row === firstOption()) scrollDetailToTop()
+            if (row === firstOption()) { if (inPanel()) glassPanel()?.nestedScroll?.scrollTo(0, 0) else scrollDetailToTop() }
             else row.requestRectangleOnScreen(android.graphics.Rect(0, 0, row.width, row.height), true)
         }
         var updatingCategory=false
@@ -2712,7 +2978,7 @@ open class MainActivity : Activity() {
         var embeddedKeys: ((KeyEvent) -> Boolean)? = null
         var embeddedConfirmDown: Long? = null
         fun clearEmbeddedPage() {
-            embeddedView?.let(detailHost::removeView)
+            embeddedView?.let { (it.parent as? ViewGroup)?.removeView(it) }
             embeddedView = null
             embeddedFocus = null
             embeddedKeys = null
@@ -2721,13 +2987,19 @@ open class MainActivity : Activity() {
         fun embedPage(content: View, back: () -> Unit, focus: View? = null, keys: (KeyEvent) -> Boolean = { false },
             title: String? = null, showBack: Boolean = true) {
             updatingCategory = true
+            val panel = glassPanel()
+            if (panel != null && (embeddedView?.hasFocus() == true || panel.hasFocus())) {
+                listDetail.isFocusableInTouchMode = true; listDetail.requestFocus()
+            }
             clearEmbeddedPage()
             returnFromSubpage = back
-            detailScroll.visibility = View.GONE
+            // In Ember it opens in the glass panel beside the list, which stays as it was.
+            if (panel == null) detailScroll.visibility = View.GONE
+            else if (inPanel()) { detail = listDetail; panel.closeNested() }
             val frame = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = surface(OrbitPalette.detail)
-                if (showBack) {
+                if (panel == null) background = surface(OrbitPalette.detail)
+                if (showBack && panel == null) {
                     addView(LinearLayout(this@MainActivity).apply {
                         gravity = Gravity.CENTER_VERTICAL
                         addView(button("‹ Back", back), LinearLayout.LayoutParams(dp(120), dp(44)))
@@ -2743,23 +3015,68 @@ open class MainActivity : Activity() {
             embeddedView = frame
             embeddedFocus = focus
             embeddedKeys = keys
-            detailHost.addView(frame, FrameLayout.LayoutParams(-1, -1))
+            if (panel != null) panel.openView(title, frame) else detailHost.addView(frame, FrameLayout.LayoutParams(-1, -1))
             (focus ?: content).requestFocus()
+            listDetail.isFocusableInTouchMode = false
             updatingCategory = false
+        }
+        /**
+         * A row of the list has been selected. In Ember, a row that opens a page shows that page in the panel straight
+         * away, as Winhanced does, while the list keeps the selection; A then moves into it. Any other row shows its
+         * description there again.
+         */
+        fun selectedInList(row: View, opens: (() -> Unit)?) {
+            if (previewing || inPanel() || embeddedView != null || returnFromSubpage != null) return
+            val panel = glassPanel() ?: return
+            previewTask[0]?.let(row::removeCallbacks)
+            if (opens == null) {
+                if (panel.nested) { panel.closeNested(); panel.show(row) }
+                previewed = null
+                return
+            }
+            if (previewed === row && panel.nested) return
+            // A moment's wait, so scrolling quickly past rows does not draw each one's page.
+            val task = Runnable {
+                if (!row.hasFocus() || previewing || inPanel() || embeddedView != null || returnFromSubpage != null) return@Runnable
+                val rows = optionRows.toList()
+                // The panel names the selected row while its page shows.
+                panel.closeNested(); panel.show(row)
+                previewing = true
+                popup?.previewOnly = true
+                try { opens() } catch (error: Exception) { android.util.Log.w("OrbitSettings", "Preview failed", error) }
+                finally {
+                    popup?.previewOnly = false
+                    // What it drew stays in the panel; the list keeps the selection and its rows.
+                    optionRows.clear(); optionRows.addAll(rows)
+                    detail = listDetail
+                    returnFromSubpage = null
+                    embeddedView = null; embeddedFocus = null; embeddedKeys = null
+                    previewed = row
+                    if (!row.hasFocus()) row.requestFocus()
+                    previewing = false
+                }
+            }
+            previewTask[0] = task
+            row.postDelayed(task, 90L)
         }
         fun showCategory(index: Int, enter: Boolean = false, restoreOption: Int? = null,
             romFoldersOption: Int? = null, subpage: Subpage? = null) {
             updatingCategory=true
             val sameCategory = pageCategory == index && optionRows.isNotEmpty() &&
                 romFoldersOption == null && subpage == null && returnFromSubpage == null
+            val panel = glassPanel()
+            // In Ember a setting's own options open in the glass panel, and the list stays beside them.
+            val nest = panel != null && subpage != null
+            val leavingPanel = !nest && (inPanel() || panel?.nested == true)
+            val focusedOption = optionRows.indexOfFirst { it.hasFocus() }
+            // Keep focus from falling back to the category buttons while replacing option rows.
+            listDetail.isFocusableInTouchMode = true
+            if (focusedOption >= 0 || panel?.hasFocus() == true || embeddedView?.hasFocus() == true) listDetail.requestFocus()
             returnFromSubpage = subpage?.back
             clearEmbeddedPage()
             if (!scrapingPage) romLibraryScan?.onUpdate = null
-            val focusedOption = optionRows.indexOfFirst { it.hasFocus() }
             val previousScroll = if (sameCategory) detailScroll.scrollY else 0
-            // Keep focus from falling back to the category buttons while replacing option rows.
-            detail.isFocusableInTouchMode = true
-            if (focusedOption >= 0) detail.requestFocus()
+            if (nest && !inPanel()) listScrollY = detailScroll.scrollY
             val previousCategory = pageCategory
             pageCategory = index
             if (scrapingPage) scrapingCategory=index
@@ -2771,8 +3088,13 @@ open class MainActivity : Activity() {
                     row.background = buttonSurface(i == index)
                 }
             }
-            detail.removeAllViews()
-            scrollDetailToTop()
+            if (nest) detail = panel!!.openRows(subpage!!.title)
+            else {
+                panel?.closeNested()
+                detail = listDetail
+                detail.removeAllViews()
+                if (!leavingPanel) scrollDetailToTop()
+            }
             detailScroll.visibility=View.VISIBLE
             optionRows.clear()
             val heading = when {
@@ -2780,7 +3102,7 @@ open class MainActivity : Activity() {
                 romFoldersOption != null -> "ROM folders & scanner"
                 else -> names[index]
             }
-            if (!topTabs || subpage != null || romFoldersOption != null) {
+            if (!nest && (!topTabs || subpage != null || romFoldersOption != null)) {
                 val headingText = text(heading, if (topTabs) 20f else 24f).apply { typeface = Typeface.DEFAULT_BOLD }
                 if (subpage == null) detail.addView(headingText)
                 else detail.addView(LinearLayout(this).apply {
@@ -2793,7 +3115,8 @@ open class MainActivity : Activity() {
             var first: View? = null
             var linksShown = false
             fun option(title: String, description: String, value: String = "", compact: Boolean = false,
-                action: () -> Unit): LinearLayout {
+                /** Whether the row opens a page, which Ember shows in its panel as soon as the row is selected. */
+                preview: Boolean = false, action: () -> Unit): LinearLayout {
                 val row = object : LinearLayout(this) {
                     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                         // The console look keeps each description under its title, as its settings do.
@@ -2824,7 +3147,7 @@ open class MainActivity : Activity() {
                     val label = if (value.isBlank()) title else "$title  ·  $value"
                     // The console look draws the value as a drop-down box or a switch at the row's right.
                     val titleView = if (OrbitPalette.filledRows) DeckRowLabel(this@MainActivity).apply {
-                        text = label; textSize = 16f; setTextColor(Color.WHITE)
+                        text = label; textSize = 16f; setTextColor(GlowStyle.ink())
                     } else text(label, 16f)
                     val descriptionView = description.takeIf { it.isNotBlank() }?.let { text(it, 12f, muted) }
                     if (topTabs) {
@@ -2833,7 +3156,13 @@ open class MainActivity : Activity() {
                     }
                     addView(titleView, LinearLayout.LayoutParams(-1, -2))
                     descriptionView?.let { addView(it, LinearLayout.LayoutParams(-1, -2)) }
-                    setOnFocusChangeListener { v, focus -> v.background = buttonSurface(focus); titleView.invalidate() }
+                    // Beside the glow look's glass panel the row shows its state, and the panel says what it does.
+                    // Rows open in the panel itself keep their descriptions.
+                    if (OrbitPalette.glass && popup?.fullScreen == true && !inPanel()) descriptionView?.visibility = View.GONE
+                    setOnFocusChangeListener { v, focus ->
+                        v.background = buttonSurface(focus); titleView.invalidate()
+                        if (focus) selectedInList(v, if (preview) action else null)
+                    }
                     setOnClickListener { action() }
                 }
                 detail.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 2 else if (topTabs) 4 else 10) })
@@ -2972,19 +3301,15 @@ open class MainActivity : Activity() {
                 }
                 showChoices("Animations", parent, listOf(gameList), focused = focused)
             }
-            fun heading(title: String) = detail.addView(text(title, 18f).apply {
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, dp(if (optionRows.isEmpty()) 4 else 14), 0, dp(2))
-            })
-            /** What the top screen shows, and where media comes from. */
-            fun topScreenMediaOptions() {
-                screenMediaOptions(GameMediaSettingsPanel.options(this, mediaScreen, ::refreshGameMediaOptions).take(1))
-                val mediaTypesRow = optionRows.size
-                option("Media types", "Choose which media to show on the top screen.") {
-                    showCategory(index, enter = true,
-                        subpage = Subpage("Media types", returnToParent(mediaTypesRow, subpage), screenMediaTypes = true))
-                }
-                detail.addView(text("Media library", 21f).apply { typeface = Typeface.DEFAULT_BOLD })
+            fun heading(title: String) = detail.addView(
+                // The glow look names its groups in small grey type, as Winhanced does.
+                if (OrbitPalette.glass) text(title, 13f, muted).apply { setPadding(dp(2), dp(if (optionRows.isEmpty()) 4 else 16), 0, dp(4)) }
+                else text(title, 18f).apply {
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(0, dp(if (optionRows.isEmpty()) 4 else 14), 0, dp(2))
+                })
+            /** NeoAssets' downloadable system artwork packs. Ember lists them under Integrations, with the scraper. */
+            fun neoAssetsOption() {
                 val packsRow = optionRows.size
                 option("NeoAssets artwork packs","Browse downloadable system artwork packs.") {
                     val parent = returnToParent(packsRow, subpage)
@@ -3002,8 +3327,13 @@ open class MainActivity : Activity() {
                         }
                     }
                 }
+            }
+            /** Where media comes from. What each screen shows is set on that screen's own settings. */
+            fun mediaLibraryOptions() {
+                heading("Media library")
+                if (!OrbitPalette.glass) neoAssetsOption()
                 val transferRow = optionRows.size
-                option("Media transfer", "Copy or move media from NeoStation, your personal NeoStation build or ES-DE into Orbit.") {
+                option("Media transfer", "Copy or move media from NeoStation, your personal NeoStation build or ES-DE into Orbit.", preview = true) {
                     mediaTransferBack = returnToParent(transferRow, subpage)
                     val panel = mediaTransferPanel ?: MediaTransferPanel(
                         this, { populated }, { mediaTransferBack?.invoke() }, ::refreshTransferredMedia
@@ -3020,13 +3350,35 @@ open class MainActivity : Activity() {
             fun linkOption(link: SettingsLink) {
                 val dropdown = link.dropdown
                 lateinit var row: LinearLayout
-                row = option(link.title, link.description, dropdown?.let { it.items.getOrNull(it.selected()) }.orEmpty()) {
-                    if (dropdown != null) showDropdown(row, dropdown) { redrawSection() } else link.open()
+                row = option(link.title, link.description, dropdown?.let { it.items.getOrNull(it.selected()) }.orEmpty(), preview = dropdown == null) {
+                    // A choice changes the row's value where it stands, so the page keeps its place rather than being rebuilt.
+                    if (dropdown != null) showDropdown(row, dropdown) {
+                        val value = dropdown.items.getOrNull(dropdown.selected()).orEmpty()
+                        (row.getChildAt(0) as? TextView)?.text = if (value.isBlank()) link.title else "${link.title}  ·  $value"
+                        GlowDetailPanel.find(row.rootView)?.show(row)
+                    } else link.open()
+                }
+                link.media?.let { GlowDetailPanel.media[row] = it }
+            }
+            fun openingTransitionOption() {
+                val transitionRow = optionRows.size
+                option("Opening a game list", "Choose the transition between Systems and a game list.",
+                    pageTransitionLabels[pageTransition(TransitionSettings.View.GAMES)], preview = true) {
+                    val choices = animationOptions(TransitionSettings.View.GAMES).map { option ->
+                        Choice(option.title, option.description, liveValue = option.value, choose = option.change)
+                    }
+                    showChoices("Opening a game list", returnToParent(transitionRow), choices)
+                }
+            }
+            fun displayOption() {
+                val displayRow = optionRows.size
+                option("Display", "See screen sizes, set the refresh rate and choose where settings open.", preview = true) {
+                    showCategory(index, enter = true, subpage = Subpage("Display", returnToParent(displayRow)))
                 }
             }
             fun artworkLinks() {
                 val imagesRow = optionRows.size
-                option("Hero image & system logos", "Set the hero image and choose or remove system logos and images.") {
+                option("Hero image & system logos", "Set the hero image and choose or remove system logos and images.", preview = true) {
                     showArtworkImages(returnToParent(imagesRow))
                 }
             }
@@ -3268,9 +3620,30 @@ open class MainActivity : Activity() {
                 scanner.onUpdate = ::updateScanner
                 updateScanner()
                 first = if (scanner.busy) cancel else add
-            } else when (section) {
+            } else for (part in settingsParts(section, bottomOnly)) when (part) {
                 "Collections" -> showCollections()
-                "RetroAchievements" -> showRetroAchievements()
+                "RetroAchievements" -> {
+                    // Under Ember's Integrations tab it follows the scraper, so it gets its own heading.
+                    if (part != section) heading("RetroAchievements")
+                    showRetroAchievements()
+                }
+                "Controller" -> {
+                    heading("Shortcuts")
+                    val shortcutsOn = SelectShortcuts.enabled(this)
+                    val serviceOn = SelectShortcuts.serviceOn(this)
+                    option(SelectShortcuts.TITLE, SelectShortcuts.ABOUT + if (serviceOn) "" else " " + SelectShortcuts.NEEDS_SERVICE,
+                        if (shortcutsOn) "On" else "Off") {
+                        runCatching { UserDataStore.put(this, "settings", SelectShortcuts.KEY, if (shortcutsOn) 0 else 1) }
+                            .onSuccess {
+                                redrawSection()
+                                // Switched on without Android's permission: its page, to turn Orbit's service on.
+                                if (!shortcutsOn && !SelectShortcuts.serviceOn(this)) runCatching {
+                                    startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS), popupLaunchOptions())
+                                }
+                            }.onFailure { showDataError(it) }
+                    }
+                }
+                "PC Game Streaming" -> detail.addView(text("Orbit has nothing to set here yet.", 16f, muted))
                 "General" -> if (bottomOnly) {
                     val dockEnabled = AppDock.enabled(this)
                     option("App dock", "Show the app dock on the bottom screen.", if (dockEnabled) "On" else "Off") {
@@ -3290,21 +3663,13 @@ open class MainActivity : Activity() {
                             .onSuccess { redrawSection() }.onFailure { showDataError(it) }
                     }
                     val collectionsRow = optionRows.size
-                    option("Collections", "Browse and manage your custom game collections.") {
+                    option("Collections", "Browse and manage your custom game collections.", preview = true) {
                         showCategory(index, enter = true, subpage = Subpage("Collections", returnToParent(collectionsRow)))
                     }
                 }
                 "System" -> {
-                    val displayRow = optionRows.size
-                    option("Display", "See screen sizes, set the refresh rate and choose where settings open.") {
-                        showCategory(index, enter = true, subpage = Subpage("Display", returnToParent(displayRow)))
-                    }
-                    val statusHidden = UserDataStore.int(this, FrontendNavigationBar.HIDE_STATUS_BAR_KEY, 0) != 0
-                    option("Status bar", "Show the clock, battery and Android icons on the top screen. Swipe down from the top to see them when hidden.",
-                        if (statusHidden) "Hidden" else "Shown") {
-                        runCatching { UserDataStore.put(this, "settings", FrontendNavigationBar.HIDE_STATUS_BAR_KEY, if (statusHidden) 0 else 1) }
-                            .onSuccess { FrontendNavigationBar.apply(this); redrawSection() }.onFailure { showDataError(it) }
-                    }
+                    // The glow look shows the display on its Performance tab.
+                    if (!OrbitPalette.glass) displayOption()
                     val dockEnabled = AppDock.enabled(this)
                     option("App dock", "Show the app dock on the bottom screen.", if (dockEnabled) "On" else "Off") {
                         runCatching { UserDataStore.put(this, "settings", "appDockEnabled", if (dockEnabled) 0 else 1) }
@@ -3344,7 +3709,7 @@ open class MainActivity : Activity() {
                             .onSuccess { redrawSection() }.onFailure(::showDataError)
                     }
                     val sizesRow = optionRows.size
-                    option("Display sizes", "See the detected resolution of each screen.") {
+                    option("Display sizes", "See the detected resolution of each screen.", preview = true) {
                         showCategory(index, enter = true,
                             subpage = Subpage("Display sizes", returnToParent(sizesRow, subpage)))
                     }
@@ -3368,8 +3733,32 @@ open class MainActivity : Activity() {
                 "Appearance" -> {
                     heading("Theme")
                     val theme = OrbitThemes.current()
+                    if (OrbitPalette.glass && popup != null) {
+                        // Winhanced's Theme panel: a background and an accent colour for Ember, chosen in the panel.
+                        val coloursRow = optionRows.size
+                        val colours = { focus: Int ->
+                            val parent = returnToParent(coloursRow, subpage)
+                            val picker = GlowColourPicker(this, focus, { background, accent ->
+                                val was = OrbitThemes.current()
+                                val wasInk = GlowStyle.ink()
+                                runCatching { GlowColours.choose(this, background, accent) }.onFailure { showDataError(it) }.onSuccess {
+                                    themeApplied(keepSettings = true)
+                                    // The page takes the new colours where it stands, so nothing moves under the swatches.
+                                    val now = OrbitThemes.current()
+                                    popup.dialog.window?.decorView?.let { recolourText(it, mapOf(wasInk to GlowStyle.ink(), was.muted to now.muted, was.accent to now.accent)) }
+                                    optionRows.forEach { row -> row.background = buttonSurface(row.hasFocus()) }
+                                    optionRows.firstOrNull { ((it as? ViewGroup)?.getChildAt(0) as? TextView)?.text?.startsWith("Theme background") == true }
+                                        ?.let { ((it as ViewGroup).getChildAt(0) as TextView).text = "Theme background  ·  › " + GlowColours.summary(this) }
+                                    popup.restyle()
+                                }
+                            }, { parent() })
+                            embedPage(picker.view, parent, picker.focusView, picker::handle, "Theme background", showBack = false)
+                        }
+                        option("Theme background", "Pick a background and accent colour for Orbit. They apply to the Ember look only.",
+                            "› " + GlowColours.summary(this), preview = true) { colours(0) }
+                    }
                     val themesRow = optionRows.size
-                    option("Themes", "Open the theme gallery to preview, apply or create a theme.", theme.name) {
+                    option("Themes", "Open the theme gallery to preview, apply or create a theme.", if (OrbitPalette.glass) "› " + theme.name else theme.name, preview = true) {
                         val parent = returnToParent(themesRow)
                         val gallery = ThemeGalleryPanel(this, columns = 2, exit = parent) { themeApplied(keepSettings = true) }
                         embedPage(gallery.view, { if (!gallery.back()) parent() }, gallery.initialFocus,
@@ -3381,25 +3770,58 @@ open class MainActivity : Activity() {
                             .onSuccess { updateSystemsMusic(); redrawSection() }.onFailure { showDataError(it) }
                     }
                     // Animations, with the page transition beside the others.
-                    links.forEach { link ->
+                    links.filter { !it.atEnd }.forEach { link ->
                         link.section?.let(::heading)
                         linkOption(link)
                     }
                     linksShown = true
-                    val transitionRow = optionRows.size
-                    option("Opening a game list", "Choose the transition between Systems and a game list.",
-                        pageTransitionLabels[pageTransition(TransitionSettings.View.GAMES)]) {
-                        val choices = animationOptions(TransitionSettings.View.GAMES).map { option ->
-                            Choice(option.title, option.description, liveValue = option.value, choose = option.change)
+                    if (!OrbitPalette.glass) openingTransitionOption()
+                    if (OrbitPalette.glass) {
+                        heading("Weather")
+                        val snowOn = HolidaySnow.enabled(this)
+                        option(HolidaySnow.TITLE, HolidaySnow.ABOUT, if (snowOn) "On" else "Off") {
+                            runCatching { UserDataStore.put(this, "settings", HolidaySnow.KEY, if (snowOn) 0 else 1) }
+                                .onSuccess { HolidaySnow.update(this, resumed = true); redrawSection() }.onFailure { showDataError(it) }
                         }
-                        showChoices("Opening a game list", returnToParent(transitionRow), choices)
+                    }
+                }
+                // The glow look's Performance tab: how Orbit moves, and the display it draws on.
+                "Performance" -> {
+                    // Pulse tunes the Thor's clocks, fan and frame cap through its own privileged shell, which Orbit
+                    // has no way to do, so its settings are reached by opening it; Back returns here.
+                    heading("Pulse")
+                    val pulse = runCatching {
+                        packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                            .setPackage(PULSE_PACKAGE), 0).firstOrNull()
+                    }.getOrNull()
+                    val pulseVersion = pulse?.let { runCatching { packageManager.getPackageInfo(PULSE_PACKAGE, 0).versionName }.getOrNull() }
+                    option("Pulse", if (pulse != null) "Tune the Thor's CPU and GPU clocks, fan curve, AutoTDP, frame cap and " +
+                        "per-game profiles. Pulse applies them itself; A opens it, and Back comes back here." +
+                        (pulseVersion?.let { " Pulse $it is installed." } ?: "")
+                        else "Install Pulse to tune the Thor's clocks, fan curve, AutoTDP and frame cap from here.") {
+                        if (pulse != null) AppDock.launchApp(this, android.content.ComponentName(pulse.activityInfo.packageName, pulse.activityInfo.name))
+                        else Toast.makeText(this, "Pulse is not installed", Toast.LENGTH_SHORT).show()
+                    }
+                    heading("Animations")
+                    links.filter { !it.atEnd }.forEach { link -> linkOption(link) }
+                    linksShown = true
+                    openingTransitionOption()
+                    heading("Display")
+                    displayOption()
+                }
+                // The glow look's Updates & Support tab ends with the device, as Winhanced's does.
+                "Device" -> {
+                    heading("Device information")
+                    val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+                    listOf("Manufacturer" to android.os.Build.MANUFACTURER, "Model" to android.os.Build.MODEL,
+                        "Android" to android.os.Build.VERSION.RELEASE, "Orbit" to version).forEach { (name, value) ->
+                        detail.addView(text("$name:  $value", 15f).apply { setPadding(dp(2), dp(2), 0, dp(2)) })
                     }
                 }
                 "Artwork & media" -> {
                     heading("Theme artwork")
                     artworkLinks()
-                    heading("Top screen")
-                    topScreenMediaOptions()
+                    mediaLibraryOptions()
                 }
                 "Account" -> {
                     val providerPreferences=getSharedPreferences("scraper_credentials",0)
@@ -3429,7 +3851,7 @@ open class MainActivity : Activity() {
                             val editors = fields.map { (key, title) ->
                                 detail.addView(text(title, 13f, muted))
                                 val editor = EditText(this).apply {
-                                    isSingleLine = true; textSize = 16f; setTextColor(Color.WHITE); keepKeyboardInline()
+                                    isSingleLine = true; textSize = 16f; setTextColor(GlowStyle.ink()); keepKeyboardInline()
                                     inputType = android.text.InputType.TYPE_CLASS_TEXT or
                                         if (key.contains("password", true) || key == "apiKey") android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
                                         else android.text.InputType.TYPE_TEXT_VARIATION_NORMAL
@@ -3472,15 +3894,19 @@ open class MainActivity : Activity() {
                             "Media types" to "Choose which artwork and media to download."
                         ).forEach { (label, description) ->
                             val row = optionRows.size
-                            option(label, description) {
+                            option(label, description, preview = true) {
                                 showCategory(index, enter = true, subpage = Subpage(label, returnToParent(row)))
                             }
+                        }
+                        if (OrbitPalette.glass) {
+                            heading("Artwork packs")
+                            neoAssetsOption()
                         }
                     }
                 }
                 "Media" -> if (bottomOnly) {
                     screenMediaOptions(GameMediaSettingsPanel.options(this, mediaScreen, ::refreshGameMediaOptions), compact = true)
-                } else topScreenMediaOptions()
+                } else mediaLibraryOptions()
                 "Media types" -> {
                     val preferences = getSharedPreferences("scraper_credentials", 0)
                     val categories = ScraperMediaTypes.categories
@@ -3613,12 +4039,13 @@ open class MainActivity : Activity() {
                 }
 
             }
-            if (!linksShown && subpage == null && romFoldersOption == null) links.forEach { link ->
+            if (subpage == null && romFoldersOption == null) links.filter { !linksShown || it.atEnd }.forEach { link ->
                 link.section?.let { detail.addView(text(it, 21f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(12), 0, 0) }) }
                 linkOption(link)
             }
-            detail.isFocusableInTouchMode = false
-            detail.isFocusable = false
+            listDetail.isFocusableInTouchMode = false
+            listDetail.isFocusable = false
+            if (leavingPanel) detailScroll.scrollTo(0, listScrollY)
             if (enter) {
                 val preferred = restoreOption ?: focusedOption.takeIf { sameCategory }
                 val target = preferred?.let(optionRows::getOrNull)?.takeIf { it.isEnabled && it.visibility==View.VISIBLE } ?: first
@@ -3684,7 +4111,10 @@ open class MainActivity : Activity() {
                 else -> 0
             }
             if (tabStep != 0) {
-                if (event.action == KeyEvent.ACTION_DOWN && !event.isCanceled) {
+                // The shoulders run through the tabs at a steady pace while held; Left and Right step at the key's own pace.
+                val steps = if (NavigationTabs.direction(key) != 0) NavigationTabs.steps(event)
+                    else event.action == KeyEvent.ACTION_DOWN && !event.isCanceled
+                if (steps) {
                     val count = categoryButtons.size
                     focusCategory((pageCategory + tabStep + count) % count)
                 }
@@ -3759,9 +4189,11 @@ open class MainActivity : Activity() {
             else {
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     val navigableRows=optionRows.filter { it.isEnabled && it.visibility==View.VISIBLE }
-                    val inOptions = detailScroll.hasFocus()
+                    val panelOpen = inPanel() || (embeddedView != null && glassPanel()?.nested == true)
+                    val inOptions = detailScroll.hasFocus() || (panelOpen && glassPanel()?.hasFocus() == true)
                     when (key) {
-                        KeyEvent.KEYCODE_DPAD_LEFT -> returnToCategory()
+                        // From a setting's options in the panel, Left goes back to the setting in the list.
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (panelOpen) returnFromSubpage?.invoke() ?: returnToCategory() else returnToCategory()
                         KeyEvent.KEYCODE_DPAD_RIGHT -> if (!single || !inOptions) navigableRows.firstOrNull()?.let(::focusOption)
                         else -> {
                             val step = if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
@@ -3896,6 +4328,7 @@ open class MainActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (showingCompanion) return DualScreenCoordinator.dispatchCompanionKey(this, event)
+        openShelf?.let { return it.first.handle(event) }
         systemQuickMenu?.let { return it.handle(event) }
         remotePopups.removeAll { !it.isShowing }
         remotePopups.lastOrNull()?.let { popup ->
@@ -3959,7 +4392,8 @@ open class MainActivity : Activity() {
                 else -> NavigationTabs.direction(event.keyCode)
             }
             if (step != 0) {
-                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !event.isCanceled && !scanning) {
+                // Held, the shoulders keep running through the tabs.
+                if (NavigationTabs.steps(event) && !scanning) {
                     switchGameListSystem(step)
                 }
                 return true
@@ -4349,7 +4783,7 @@ open class MainActivity : Activity() {
         gameCursor = gameCursor.coerceIn(entries.indices)
         val systemTabs = populated.map { it.title to (pages[it.id]?.games?.size ?: 0) }
         // The glow look puts the list of every game first.
-        val tabs = if (DeckStyle.glow(theme)) listOf("All Games" to systemTabs.sumOf { it.second }, "Theatre" to 0) + systemTabs else systemTabs
+        val tabs = if (DeckStyle.glow(theme)) listOf("All Games" to systemTabs.sumOf { it.second }) + glowLeadTabs.drop(1).map { it to 0 } + systemTabs else systemTabs
         lateinit var view: DeckLibraryView
         view = DeckLibraryView(this, theme, spec, entries, tabs, populated.indexOf(spec).coerceAtLeast(0) + (tabs.size - systemTabs.size), gameLogos, gameCursor, deckPageOpen,
             selected = { gameCursor = it },
@@ -4363,9 +4797,22 @@ open class MainActivity : Activity() {
     }
 
     /** The glow look's list of every system's games, by name. Selecting a game makes its system the current one. */
-    private fun renderAllGames(theme: OrbitThemes.Theme) {
+    /**
+     * Every game of every system in title order, kept until a system's games change: sorting thousands of titles
+     * each time All Games opens would hold up the step to its tab.
+     */
+    private var allGamesSorted: Pair<List<Any?>, List<Pair<SystemSpec, Game>>>? = null
+    private fun allGamesEntries(): List<Pair<SystemSpec, Game>> {
+        val key = populated.flatMap { listOf(it, pages[it.id]?.games) }
+        allGamesSorted?.let { (was, entries) -> if (was.size == key.size && was.indices.all { was[it] === key[it] }) return entries }
         val entries = populated.flatMap { spec -> pages[spec.id]?.games.orEmpty().map { spec to it } }
-            .sortedBy { it.second.title.lowercase() }
+            .map { it.second.title.lowercase() to it }.sortedBy { it.first }.map { it.second }
+        allGamesSorted = key to entries
+        return entries
+    }
+
+    private fun renderAllGames(theme: OrbitThemes.Theme) {
+        val entries = allGamesEntries()
         if (entries.isEmpty()) { allGames = false; renderDeckLibrary(theme); return }
         allGamesCursor = allGamesCursor.coerceIn(entries.indices)
         // The rest of the page (the options menu, the other screen, Play) works on the current system and game.
@@ -4380,7 +4827,7 @@ open class MainActivity : Activity() {
             gameCursor = games.indexOf(game).coerceAtLeast(0)
         }
         follow(allGamesCursor)
-        val tabs = listOf("All Games" to entries.size, "Theatre" to 0) + populated.map { it.title to (pages[it.id]?.games?.size ?: 0) }
+        val tabs = listOf("All Games" to entries.size) + glowLeadTabs.drop(1).map { it to 0 } + populated.map { it.title to (pages[it.id]?.games?.size ?: 0) }
         lateinit var view: DeckLibraryView
         view = DeckLibraryView(this, theme, entries[allGamesCursor].first, entries.map { it.second }, tabs, 0, gameLogos, allGamesCursor, deckPageOpen,
             selected = ::follow,
@@ -4412,14 +4859,26 @@ open class MainActivity : Activity() {
     private var homeCursor = 0
     private var gameInfoLine: GameInfoLine? = null
 
-    /** The Home view: recently played games, then every system, with the selected one large above. */
-    private fun renderHome(theme: OrbitThemes.Theme) {
+    private fun homeRecent(): List<Pair<SystemSpec, Game>> {
         val byId = systems.associateBy { it.id }
-        val recent = GameShortcuts.recent().mapNotNull { entry ->
+        return GameShortcuts.recent().mapNotNull { entry ->
             val spec = byId[entry.systemId] ?: return@mapNotNull null
             pages[entry.systemId]?.games?.firstOrNull { it.uri.toString() == entry.uri }?.let { spec to it }
         }.take(12)
-        val shown = browsingSystems.filter { it != retroAchievementsSystem && !SystemTiles.isTile(it) }
+    }
+
+    private fun homeSystems() = browsingSystems.filter { it != retroAchievementsSystem && !SystemTiles.isTile(it) }
+
+    /** Ember's Home in each layout in turn, drawn from the real recent games, for the Home layout setting. */
+    private fun homeLayoutReel(): View = HomeLayoutReel(this, GlowHomeView(this, OrbitThemes.current(), homeRecent(), homeSystems(), gameLogos,
+        { pages[it.id]?.games?.size ?: 0 }, glowSettings.map { it.first }, 0,
+        selected = {}, settled = { _, _ -> }, openGame = { _, _ -> }, openSystem = {}, openLibrary = {}, search = {}, openApps = {},
+        theatreCount = shelfApps(0).size, openTheatre = {}, openRemotePlay = {}, play = { _, _ -> }, openSettings = {}))
+
+    /** The Home view: recently played games, then every system, with the selected one large above. */
+    private fun renderHome(theme: OrbitThemes.Theme) {
+        val recent = homeRecent()
+        val shown = homeSystems()
         // The console look opens the game's page first, as its home screen does; Play is one more press.
         val openGame = { spec: SystemSpec, game: Game ->
             val index = systems.indexOf(spec)
@@ -4427,20 +4886,20 @@ open class MainActivity : Activity() {
         }
         val view: View = if (DeckStyle.glow(theme)) {
             GlowHomeView(this, theme, recent, shown, gameLogos, { pages[it.id]?.games?.size ?: 0 }, glowSettings.map { it.first }, homeCursor,
-                selected = { homeCursor = it },
+                selected = { homeCursor = it; DualScreenCoordinator.refreshMedia() },
                 settled = { spec, game -> lookUpAchievements(spec, game) { glowHome?.refreshInfo() } },
                 openGame = openGame,
                 openSystem = ::openBrowseSystem,
                 openLibrary = ::openAllGames,
                 search = ::showGameSearch,
                 openApps = { navigateTab(1) },
-                theatreCount = theatreApps().size,
+                theatreCount = shelfApps(0).size,
                 openTheatre = ::showTheatre,
+                openRemotePlay = ::showRemotePlay,
                 play = { spec, game -> chooseEmulator(game, spec = spec) },
                 openSettings = { index ->
-                    val (name, section) = glowSettings[index]
-                    if (section != null) openDrawerSection(section)
-                    else showNotice(name, "Orbit has nothing to set here yet.")
+                    // Each tile opens its own tab, named as on Home.
+                    openDrawerSection(glowSettings[index].first)
                 }).also { glowHome = it }
         } else {
             lateinit var home: HomeView
@@ -4995,7 +5454,7 @@ open class MainActivity : Activity() {
             menu.page(title, TextView(menu.activity).apply {
                 text = "Achievement progress is unavailable."
                 textSize = 16f
-                setTextColor(Color.WHITE)
+                setTextColor(GlowStyle.ink())
                 setPadding(dp(12), dp(12), dp(12), dp(12))
             }, back = back)
             return
@@ -5005,7 +5464,7 @@ open class MainActivity : Activity() {
             val status = TextView(menu.activity).apply {
                 text = "Loading…"
                 textSize = 16f
-                setTextColor(Color.WHITE)
+                setTextColor(GlowStyle.ink())
                 setPadding(dp(12), dp(12), dp(12), dp(12))
                 isFocusableInTouchMode = true
             }
@@ -5082,16 +5541,39 @@ open class MainActivity : Activity() {
     private fun settingsSections(forGame: Boolean): List<String> =
         listOf("Scraper", "Emulator", "Customisation") + if (forGame) listOf("RetroAchievements") else emptyList()
 
+    /** Pulse, the Thor's performance tuner, which Ember's Performance tab opens. */
+    private val PULSE_PACKAGE = "com.kei.pulse"
+
     private val drawerSections = listOf("Library", "Emulators", "Appearance", "Artwork & media", "Scraping", "RetroAchievements", "System")
 
-    private fun openDrawerSection(label: String) = showDrawerSettings(drawerSections.indexOf(label).coerceAtLeast(0))
+    /**
+     * Ember's settings tabs, named and ordered as Winhanced's, with Orbit's sections each one holds. Every Orbit
+     * section has a place, so nothing is lost: General holds the look and the artwork, Emulation the emulator for
+     * each system, Performance the animations and the display, Integrations the scraper and RetroAchievements.
+     * Winhanced's PC-only settings have no place here.
+     */
+    private val glowDrawerTabs = listOf(
+        "General" to listOf("Appearance", "Artwork & media"), "Libraries" to listOf("Library"), "Emulation" to listOf("Emulators"),
+        "Performance" to listOf("Performance"), "Controller" to emptyList(), "Integrations" to listOf("Scraping", "RetroAchievements"),
+        "PC Game Streaming" to emptyList(), "Updates & Support" to listOf("System", "Device"))
+    private val drawerTabs get() = if (OrbitPalette.glass) glowDrawerTabs.map { it.first } else drawerSections
+
+    /** The Orbit sections a settings page shows, in order: one, or several under one of Ember's tabs. */
+    private fun settingsParts(section: String, bottomOnly: Boolean): List<String> =
+        (if (bottomOnly) null else glowDrawerTabs.firstOrNull { it.first == section }?.second?.takeIf { it.isNotEmpty() })
+            ?: listOf(section)
+
+    /** Opens the settings on a tab, named by an Orbit section or, in Ember, by one of its own tabs. */
+    private fun openDrawerSection(label: String) = showDrawerSettings((
+        if (OrbitPalette.glass) glowDrawerTabs.indexOfFirst { label == it.first || label in it.second }
+        else drawerSections.indexOf(label)).coerceAtLeast(0))
 
     /** Shows a drawer tab's settings for the focused system, or the selected game in a game list. */
     private fun showDrawerSection(menu: EmulatorSettings.MenuWindow, label: String, spec: SystemSpec, game: Game?,
         toDrawer: () -> Unit) {
-        fun section(only: String, links: (reopen: () -> Unit) -> List<SettingsLink> = { emptyList() }) {
+        fun section(only: String, title: String = label, links: (reopen: () -> Unit) -> List<SettingsLink> = { emptyList() }) {
             lateinit var reopen: () -> Unit
-            reopen = { renderSettingsPage(menu, toDrawer, false, only, label, links(reopen)) }
+            reopen = { renderSettingsPage(menu, toDrawer, false, only, title, links(reopen)) }
             reopen()
         }
         when (label) {
@@ -5113,6 +5595,28 @@ open class MainActivity : Activity() {
             }
             // Every scanned system, as the old "Choose default emulators" list showed.
             "Emulators" -> EmulatorSettings.showIn(menu, populated, back = toDrawer)
+            "Emulation" -> EmulatorSettings.showIn(menu, populated, back = toDrawer, title = "Emulation settings")
+            "Performance" -> section("Performance", "Performance settings") { reopen -> animationLinks(menu, reopen) }
+            // Ember's tabs: each shows the Orbit sections it holds on one page, with their links.
+            "General" -> section("General", "General settings") { reopen ->
+                appearanceLinks(menu, reopen) + artworkLinks(menu, spec, game, reopen).map {
+                    SettingsLink(it.title, it.description, it.section, it.dropdown, atEnd = true, media = it.media, open = it.open)
+                }
+            }
+            "Libraries" -> section("Libraries") { reopen ->
+                if (game == null) emptyList()
+                else listOf(SettingsLink("Collections for this game", "Add or remove ${game.title} from your collections.", game.title) {
+                    showGameCollections(menu, spec, game, reopen)
+                })
+            }
+            "Integrations" -> section("Integrations") { reopen ->
+                if (game == null) emptyList()
+                else listOf(SettingsLink("Achievements for this game", "See and match the achievement set for ${game.title}.", game.title) {
+                    showGameAchievements(menu, spec, game, reopen)
+                })
+            }
+            "Controller", "PC Game Streaming" -> section(label)
+            "Updates & Support" -> section(label, "Updates & support")
         }
     }
 
@@ -5135,7 +5639,11 @@ open class MainActivity : Activity() {
             dropdown = Dropdown(GlowHomeLayout.entries.map { it.label }, { GlowHomeLayout.selected().ordinal }) { index ->
                 val layout = GlowHomeLayout.entries[index]
                 runCatching { GlowHomeLayout.save(this, layout) }.onSuccess { glowHome?.layout = layout }.onFailure(::showDataError)
-            }) else null,
+            }, media = ::homeLayoutReel) else null,
+    ) + if (OrbitPalette.glass) emptyList() else animationLinks(menu, reopen)
+
+    /** The animations; the glow look keeps them on its Performance tab. */
+    private fun animationLinks(menu: EmulatorSettings.MenuWindow, reopen: () -> Unit): List<SettingsLink> = listOf(
         SettingsLink("Systems page", "Choose animations for the Systems page.", "Animations") { showSystemAnimations(menu, reopen) },
         SettingsLink("Game list", "Choose background, launch, system switching and scrolling animations.") { showGameAnimations(menu, reopen) }
     )
@@ -5266,14 +5774,15 @@ open class MainActivity : Activity() {
         val game = if (library) games.getOrNull(gameCursor) else null
         val menu = settingsMenuWindow(host, fullScreen = true, smoothSelection = true)
         val toDrawer = { if (!menu.focusSidebar()) menu.dialog.dismiss() }
-        menu.sidebar(drawerSections, initial, slideIn = false, leave = { index ->
+        val tabs = drawerTabs
+        menu.sidebar(tabs, initial, slideIn = false, leave = { index ->
             // The glow look opens settings from Home's tiles, so B on its tab bar goes straight back there.
             if (host === this && !OrbitPalette.glass) showSettingsDrawer(index, slideIn = false, replacing = menu.dialog)
             else menu.dialog.dismiss()
         }) { index ->
             val started = android.os.SystemClock.elapsedRealtime()
-            showDrawerSection(menu, drawerSections[index], spec, game, toDrawer)
-            android.util.Log.i("OrbitSettings", "${drawerSections[index]} shown in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+            showDrawerSection(menu, tabs[index], spec, game, toDrawer)
+            android.util.Log.i("OrbitSettings", "${tabs[index]} shown in ${android.os.SystemClock.elapsedRealtime() - started} ms")
         }
         updateSystemsMusic()
     }
@@ -5398,6 +5907,8 @@ open class MainActivity : Activity() {
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) {
+            // Ember leaves Select alone, as Winhanced does: its menus open from Y and the settings tiles instead.
+            if (OrbitPalette.glass) return true
             if (ready && activeTab == 0 && !event.isCanceled &&
                 activeSplitTileMenu()?.shortcutSelected!=true) {
                 val target = if (library) system else focusedBrowseSystem ?: return true

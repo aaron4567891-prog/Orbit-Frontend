@@ -73,6 +73,18 @@ internal class DeckLibraryView(
     private val bannerOwner = Any()
     private val logoOwner = Any()
     private var pageArtFor = -1
+    /** The selected game's fanart (or a screenshot), shown clear behind the covers in the glow look, and which game it is for. */
+    private var fanart: Bitmap? = null
+    private var fanartFor = -1
+    private val fanartOwner = Any()
+    private val loadFanart = Runnable {
+        if (!glow || games.isEmpty()) return@Runnable
+        val index = cursor
+        if (fanartFor == index) return@Runnable
+        artwork.artwork(specAt(index), games[index], "fanart", "screenshot", fanartOwner) { bitmap ->
+            if (cursor == index) { fanartFor = index; fanart = bitmap; invalidate() }
+        }
+    }
 
     private var scroll = 0f
     private var scrollAnimator: ValueAnimator? = null
@@ -99,13 +111,15 @@ internal class DeckLibraryView(
         super.onAttachedToWindow()
         removeCallbacks(tick)
         tick.run()
+        // Asked for before the first frame: a picture already loaded (Home has just shown it) is there at once.
+        loadFanart.run()
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(settle); removeCallbacks(tick)
+        removeCallbacks(settle); removeCallbacks(tick); removeCallbacks(loadFanart)
         scrollAnimator?.cancel(); pageAnimator?.cancel(); backdropAnimator?.cancel()
         coverOwners.values.forEach(artwork::cancel)
-        artwork.cancel(bannerOwner); artwork.cancel(logoOwner)
+        artwork.cancel(bannerOwner); artwork.cancel(logoOwner); artwork.cancel(fanartOwner)
         super.onDetachedFromWindow()
     }
 
@@ -165,6 +179,8 @@ internal class DeckLibraryView(
         info = null
         scrollAnimator?.cancel()
         if (width > 0) scroll = scrollFor(cursor)
+        removeCallbacks(loadFanart)
+        post(loadFanart)
         invalidate()
     }
 
@@ -186,6 +202,9 @@ internal class DeckLibraryView(
         }
         removeCallbacks(settle)
         postDelayed(settle, SETTLE_MS)
+        // The fanart behind follows once the selection rests a moment, so running along a row loads none in between.
+        removeCallbacks(loadFanart)
+        postDelayed(loadFanart, FANART_DELAY_MS)
         invalidate()
     }
 
@@ -334,14 +353,14 @@ internal class DeckLibraryView(
             text.typeface = GlowStyle.MEDIUM
             text.textSize = h * 0.034f
             text.letterSpacing = 0f
-            text.color = Color.WHITE
+            text.color = GlowStyle.ink()
             text.textAlign = Paint.Align.LEFT
             val name = heading ?: system.title
             canvas.drawText(name, w * 0.028f, baseline, text)
             val after = w * 0.028f + text.measureText(name) + h * 0.03f
             text.typeface = Typeface.DEFAULT
             text.textSize = h * 0.022f
-            text.color = Color.argb(190, 255, 255, 255)
+            text.color = GlowStyle.ink(190)
             canvas.drawText(if (games.size == 1) "(1 game)" else "(${games.size} games)", after, baseline, text)
         }
         val first = (((scroll + gridClip - gridTop) / rowPitch).toInt() - 1).coerceAtLeast(0) * columns
@@ -540,10 +559,17 @@ internal class DeckLibraryView(
     private var previousBackdrop: Bitmap? = null
     private var backdropFade = 1f
     private var backdropAnimator: ValueAnimator? = null
+    /** Whether a frame has been drawn; the picture there on the first one shows without fading in. */
+    private var drewBackdrop = false
 
-    /** The selected game's cover, blurred across the screen, fading to the next as the selection moves. */
+    /**
+     * The selected game's fanart (or a screenshot), clear across the screen under a shade, fading to the next as the
+     * selection moves. A game with neither leaves the theme's own background.
+     */
     private fun drawBackdrop(canvas: Canvas, w: Float, h: Float, screenTop: Float) {
-        val next = (if (games.isEmpty()) null else cover(cursor))?.let(GlowStyle::blur) ?: backdrop
+        val next = if (games.isEmpty()) null else if (fanartFor == cursor) fanart else backdrop
+        if (!drewBackdrop) { backdrop = next; backdropFade = 1f }
+        drewBackdrop = true
         if (next !== backdrop) {
             previousBackdrop = backdrop
             backdrop = next
@@ -556,7 +582,10 @@ internal class DeckLibraryView(
             }
         }
         GlowStyle.drawBase(canvas, paint, theme, w, screenTop, h)
-        previousBackdrop?.takeIf { backdropFade < 1f }?.let { GlowStyle.drawFill(canvas, paint, it, 0f, screenTop, w, h) }
+        // With nothing coming in, the old picture fades out rather than vanishing at the end.
+        previousBackdrop?.takeIf { backdropFade < 1f }?.let {
+            GlowStyle.drawFill(canvas, paint, it, 0f, screenTop, w, h, if (backdrop == null) (255 * (1f - backdropFade)).toInt() else 255)
+        }
         backdrop?.let { GlowStyle.drawFill(canvas, paint, it, 0f, screenTop, w, h, (255 * backdropFade).toInt()) }
         paint.color = DeckStyle.withAlpha(theme.background, 130)
         canvas.drawRect(0f, screenTop, w, h, paint)
@@ -564,28 +593,17 @@ internal class DeckLibraryView(
 
     /** The systems as tabs in a glass band across the top, from L1 to R1, the open one bold over an accent bar. */
     private fun drawGlowTabs(canvas: Canvas, w: Float, h: Float) {
+        getLocationOnScreen(location)
+        // Only a page on screen says where the library stands; a theme's preview drawn off screen does not.
+        if (isAttachedToWindow && (GlowStyle.libraryTop != location[1] || GlowStyle.libraryHeight != height)) {
+            GlowStyle.libraryTop = location[1]; GlowStyle.libraryHeight = height
+            // Kept for next time, so a shelf opened from Home before any page is drawn still lines up.
+            context.getSharedPreferences("glow_layout", Context.MODE_PRIVATE).edit()
+                .putInt("libraryTop", location[1]).putInt("libraryHeight", height).apply()
+        }
         getLocationInWindow(location)
         val top = -location[1].toFloat()
-        val bandBottom = gridClip
-        paint.shader = null
-        paint.color = Color.argb(60, 0, 0, 0)
-        canvas.drawRect(0f, top, w, bandBottom, paint)
-        paint.color = Color.argb(40, 255, 255, 255)
-        canvas.drawRect(0f, bandBottom - density, w, bandBottom, paint)
-        val cy = h * 0.061f
-        GlowStyle.drawShoulder(canvas, paint, text, "L1", w * 0.028f, cy, h)
-        GlowStyle.drawShoulder(canvas, paint, text, "R1", w - w * 0.028f, cy, h)
-        val names = tabs.map { it.first }
-        val roomLeft = w * 0.06f; val roomRight = w - w * 0.06f
-        val room = roomRight - roomLeft
-        val total = GlowStyle.tabsWidth(text, names, currentTab, h)
-        // The line slides so the open tab stays in view, a little left of the middle.
-        val before = if (currentTab <= 0) 0f else GlowStyle.tabsWidth(text, names.take(currentTab), -1, h) + h * 0.047f
-        val shift = if (total <= room) 0f else (room * 0.4f - before).coerceIn(room - total, 0f)
-        canvas.save()
-        canvas.clipRect(roomLeft - h * 0.01f, top, roomRight + h * 0.01f, bandBottom)
-        GlowStyle.drawTabs(canvas, paint, text, names, currentTab, roomLeft + shift, cy, h, theme.accent)
-        canvas.restore()
+        GlowStyle.drawLibraryTabs(canvas, paint, text, tabs.map { it.first }, currentTab, w, h, top, theme.accent, this)
     }
 
     private fun pageCard() = RectF(width * 0.064f, height * 0.1125f, width * 0.936f, height * 0.886f)
@@ -869,6 +887,7 @@ internal class DeckLibraryView(
 
     private companion object {
         const val SETTLE_MS = 150L
+        const val FANART_DELAY_MS = 120L
         /** Each system's cover shape (width over height), learned once per run. */
         val coverShapes = HashMap<String, Float>()
     }

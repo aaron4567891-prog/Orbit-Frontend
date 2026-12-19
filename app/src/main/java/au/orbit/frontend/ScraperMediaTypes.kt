@@ -14,6 +14,19 @@ object ScraperMediaTypes {
         boxArt3D,
         Category("manuals", "Manuals", listOf("manuel", "manual", "manuals"))
     )
+    /**
+     * 3D box art was added after some people had already saved their media types, which left it off for them.
+     * Turn it on once; switching it off afterwards is respected.
+     */
+    fun enableBoxArt3DOnce(context: android.content.Context) {
+        val preferences = context.getSharedPreferences("scraper_credentials", 0)
+        if (preferences.getBoolean("media.categories.boxArt3DDefault", false)) return
+        val saved = preferences.getStringSet("media.categories", null)
+        preferences.edit().apply {
+            if (saved != null && boxArt3D.folder !in saved) putStringSet("media.categories", saved + boxArt3D.folder)
+            putBoolean("media.categories.boxArt3DDefault", true)
+        }.apply()
+    }
     private fun languageRank(media:ScraperClient.Media,preferredRegion:String,preferredLanguage:String):Int {
         val language=media.language.lowercase(java.util.Locale.ROOT)
         val region=media.region.lowercase(java.util.Locale.ROOT)

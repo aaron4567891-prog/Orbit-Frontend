@@ -32,6 +32,6 @@ internal class GameMediaSettingsPanel(private val activity:MainActivity,private 
     fun show(back: () -> Unit) {
         val options = options(activity, "top", activity::refreshGameMediaOptions)
         val labels = options.map { option -> { "${option.title} · ${option.value()}" } }
-        menu.liveActions("Hide Media", labels, { position -> options[position].choose {} }, back)
+        menu.liveActions("Hide media", labels, { position -> options[position].choose {} }, back)
     }
 }

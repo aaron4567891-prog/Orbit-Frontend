@@ -156,6 +156,21 @@ class GameLogoRows(private val context:Context) {
         }
     }
 
+    /**
+     * One game's artwork for a view that draws it itself. A newer request from the same [owner] replaces
+     * the older one, so only the latest answer arrives. "fanart" and "screenshot" load at background size.
+     */
+    internal fun artwork(system: SystemSpec, game: Game, mediaType: String, fallbackMediaType: String?, owner: Any, done: (Bitmap?) -> Unit) {
+        release(owner)
+        val key = ArtworkKey(UserDataStore.location(context), GameCustomArtwork.group(system, game), mediaType, fallbackMediaType, false)
+        cache.get(key)?.let { done(it.bitmap); return }
+        if (key in missing) { done(null); return }
+        request(key, owner) { done(it?.bitmap) }
+    }
+
+    /** Drops [owner]'s waiting request. */
+    internal fun cancel(owner: Any) = release(owner)
+
     internal fun recycle(row: View) {
         release(row)
         row.tag = null
@@ -203,6 +218,8 @@ class GameLogoRows(private val context:Context) {
                 "cover" -> "covers"
                 "3dbox" -> "3dboxes"
                 "physicalmedia" -> "physicalmedia"
+                "fanart" -> "fanart"
+                "screenshot" -> "screenshots"
                 else -> "marquees"
             }
             return if (role in hidden) emptyList() else mediaTypes(mediaType)
@@ -214,7 +231,8 @@ class GameLogoRows(private val context:Context) {
         val alternatives=mutableListOf<Pair<String,String>>()
         fun find(type:String,files:List<Pair<String,String>>)=files.firstNotNullOfOrNull { (kind,path) ->
             if(kind!=type || path.isBlank())null
-            else runCatching { decode(key.group,path,key.detectDisc && key.mediaType=="physicalmedia" && type in preferred) }.getOrNull()
+            else runCatching { decode(key.group,path,key.detectDisc && key.mediaType=="physicalmedia" && type in preferred,
+                if(key.mediaType in backgroundTypes)1600 else 700) }.getOrNull()
         }
         for(bytes in UserDataStore.readScrapedRecords(context,key.group)) {
             val record=runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
@@ -226,12 +244,15 @@ class GameLogoRows(private val context:Context) {
         return remaining.firstNotNullOfOrNull { find(it,alternatives) }
     }
 
-    private fun decode(group:String,path:String,physicalMedia:Boolean):Artwork? {
+    /** Media shown across the screen, decoded larger than wheel and tile artwork. */
+    private val backgroundTypes=setOf("fanart","screenshot")
+
+    private fun decode(group:String,path:String,physicalMedia:Boolean,maxSize:Int=700):Artwork? {
         val bytes=UserDataStore.readScraped(context,group,path) ?: return null
         val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
         BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
         var sample=1
-        while(bounds.outWidth/sample>700 || bounds.outHeight/sample>700)sample*=2
+        while(bounds.outWidth/sample>maxSize || bounds.outHeight/sample>maxSize)sample*=2
         val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply { inSampleSize=sample }) ?: return null
         val disc=if(physicalMedia && bitmap.hasAlpha()) {
             DiscArtwork.center(bitmap.width,bitmap.height) { x,y -> bitmap.getPixel(x,y) ushr 24 }
@@ -244,6 +265,8 @@ class GameLogoRows(private val context:Context) {
         "cover" -> listOf("box-2D","cover","boxart","grids")
         "3dbox" -> ScraperMediaTypes.boxArt3D.types
         "physicalmedia" -> listOf("support-2D","physicalmedia")
+        "fanart" -> listOf("fanart","heroes")
+        "screenshot" -> listOf("ss-hd","ss","screenshot","screenshots")
         else -> listOf("wheel-hd","wheel","logo","logos","marquee")
     }
 }

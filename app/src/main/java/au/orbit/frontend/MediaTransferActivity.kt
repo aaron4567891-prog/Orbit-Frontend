@@ -88,7 +88,7 @@ internal class MediaTransferPanel(
         isFocusableInTouchMode=true
         fun outline(selected:Boolean)=android.graphics.drawable.GradientDrawable().apply {
             setColor(Color.TRANSPARENT);cornerRadius=10*resources.displayMetrics.density
-            setStroke((2*resources.displayMetrics.density).toInt(),if(selected)Color.rgb(5,97,195) else Color.rgb(38,49,65))
+            setStroke((2*resources.displayMetrics.density).toInt(),if(selected)OrbitPalette.highlight else OrbitPalette.outline)
         }
         background=android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused),outline(true))
@@ -106,7 +106,7 @@ internal class MediaTransferPanel(
         restoringFocus=true
         controls.clear()
         val density=activity.resources.displayMetrics.density
-        val body=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL;setPadding((24*density).toInt(),(12*density).toInt(),(24*density).toInt(),(20*density).toInt());setBackgroundColor(Color.rgb(12,17,25)) }
+        val body=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL;setPadding((24*density).toInt(),(12*density).toInt(),(24*density).toInt(),(20*density).toInt());setBackgroundColor(OrbitPalette.window) }
         body.addView(label("Media transfer",26f))
         body.addView(button("source","Source: ${sources[source].second}") {
             source=(source+1)%sources.size;prefs.edit().putString("source",sources[source].first).apply()
@@ -166,7 +166,7 @@ internal class MediaTransferPanel(
         choosing = true
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(12, 17, 25))
+            setBackgroundColor(OrbitPalette.window)
             addView(label(title, 24f))
             description?.let { addView(label(it)) }
         }

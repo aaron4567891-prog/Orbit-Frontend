@@ -75,7 +75,7 @@ class ColorfulSystemsView(
         val previous=frame
         frame=ThemeFrame(context)
         // Keep the original PlayStation Vita blue across all system pages.
-        setBackgroundColor(Color.rgb(5, 97, 195))
+        setBackgroundColor(OrbitPalette.highlight)
         fun text(name:String,value:String,defaultRect:String,defaultFont:Float) {
             val label=TextView(context).apply {
                 text=value;includeFontPadding=false;setTextColor(theme.color("system",name,"color"))

@@ -39,7 +39,7 @@ class LibrarySettingsActivity : Activity() {
     }
     private fun render() {
         controls.clear()
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 24, 32, 24); setBackgroundColor(Color.rgb(12, 17, 25)) }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 24, 32, 24); setBackgroundColor(OrbitPalette.window) }
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(label(if (systemOnly) "${system.title} settings" else "Global ROM library"))

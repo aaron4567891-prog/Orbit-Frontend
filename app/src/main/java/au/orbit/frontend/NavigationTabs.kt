@@ -29,11 +29,11 @@ object NavigationTabs {
         for(index in 0 until row.childCount) {
             val button=row.getChildAt(index) as? Button ?: continue
             val selected = button.tag == active
-            button.setTextColor(if(selected)Color.rgb(5,97,195) else Color.WHITE)
+            button.setTextColor(if(selected)OrbitPalette.highlight else Color.WHITE)
             button.background=GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
                 cornerRadius=10*density
-                setStroke(density.toInt().coerceAtLeast(1),if(selected)Color.rgb(5,97,195) else Color.rgb(38,49,65))
+                setStroke(density.toInt().coerceAtLeast(1),if(selected)OrbitPalette.highlight else OrbitPalette.outline)
             }
         }
     }
@@ -52,13 +52,13 @@ object NavigationTabs {
                 text = label; isAllCaps = false; textSize = 14f
                 isFocusable = false
                 isFocusableInTouchMode = false
-                setTextColor(if (active == index) Color.rgb(5, 97, 195) else Color.WHITE)
+                setTextColor(if (active == index) OrbitPalette.highlight else Color.WHITE)
                 backgroundTintList = null; defaultFocusHighlightEnabled = false
                 fun paint(focused: Boolean) {
                     background = GradientDrawable().apply {
                         setColor(Color.TRANSPARENT)
                         cornerRadius = dp(10).toFloat()
-                        setStroke(dp(1), if (focused || active == index) Color.rgb(5, 97, 195) else Color.rgb(38,49,65))
+                        setStroke(dp(1), if (focused || active == index) OrbitPalette.highlight else OrbitPalette.outline)
                     }
                 }
                 paint(false); setOnFocusChangeListener { _, focused -> paint(focused) }

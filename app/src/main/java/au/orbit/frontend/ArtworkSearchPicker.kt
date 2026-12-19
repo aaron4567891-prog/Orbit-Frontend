@@ -52,7 +52,7 @@ internal fun AlertDialog.styleArtworkWindow(context: Context) {
     window?.apply {
         setWindowAnimations(0)
         setBackgroundDrawable(GradientDrawable().apply {
-            setColor(Color.rgb(19, 27, 39))
+            setColor(OrbitPalette.panel)
             cornerRadius = 24 * context.resources.displayMetrics.density
         })
         attributes = attributes.apply { dimAmount = 0.35f }

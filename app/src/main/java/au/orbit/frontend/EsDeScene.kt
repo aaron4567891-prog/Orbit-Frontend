@@ -39,7 +39,7 @@ class EsDeScene(private val activity:Activity,private val entry:ImportedThemes.E
         )
     }
     private data class Media(val files:List<Pair<String,String>>,val metadata:JSONObject,val group:String)
-    init { setBackgroundColor(if(backgroundLayer==null)Color.rgb(12,17,25) else Color.TRANSPARENT);isFocusable=false;defaultFocusHighlightEnabled=false }
+    init { setBackgroundColor(if(backgroundLayer==null)OrbitPalette.window else Color.TRANSPARENT);isFocusable=false;defaultFocusHighlightEnabled=false }
     private fun sceneItems(parsed:EsDeXml.Model):List<EsDeXml.Item> {
         val source=(parsed.views[scope] ?: if(scope=="gamelist")parsed.views["detailed"] ?: parsed.views["basic"] else null).orEmpty()
         if(backgroundLayer==null)return source

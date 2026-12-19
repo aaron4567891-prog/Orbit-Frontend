@@ -109,7 +109,7 @@ internal class NeoAssetsPackGallery(
     private inner class PackCard : LinearLayout(activity) {
         val image = ImageView(activity).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         val name = label("", 17f).apply { typeface = Typeface.DEFAULT_BOLD; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        val author = label("", 13f, Color.rgb(148, 161, 180)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        val author = label("", 13f, OrbitPalette.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         init {
             orientation = VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -127,7 +127,7 @@ internal class NeoAssetsPackGallery(
             setPadding(dp(8), 0, dp(8), 0)
         }
         panel.addView(label(pack.name, 22f).apply { typeface = Typeface.DEFAULT_BOLD; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-        if (pack.author.isNotBlank()) panel.addView(label("By ${pack.author}", 14f, Color.rgb(148, 161, 180)))
+        if (pack.author.isNotBlank()) panel.addView(label("By ${pack.author}", 14f, OrbitPalette.muted))
         if (pack.description.isNotBlank()) panel.addView(label(pack.description, 14f).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END

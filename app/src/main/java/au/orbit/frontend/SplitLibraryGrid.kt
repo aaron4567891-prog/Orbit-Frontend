@@ -54,7 +54,7 @@ internal class SplitLibraryGrid(
     }
 
     companion object {
-        val selectionBlue = Color.rgb(5, 97, 195)
+        val selectionBlue = OrbitPalette.highlight
         val defaultSize = TileSize.LARGE
         private const val TILE_TRANSITION_MS = 180
         /** Settings (0/1, off by default): tiles ripple in when a page opens; the outline glides. */

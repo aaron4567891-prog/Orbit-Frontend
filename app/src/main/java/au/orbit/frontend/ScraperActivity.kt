@@ -28,7 +28,7 @@ class ScraperActivity : Activity() {
         super.onCreate(savedInstanceState)
         provider = intent.getStringExtra("provider") ?: "ScreenScraper"
         client = ScraperClient(this,provider)
-        val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(28),dp(12),dp(28),dp(12));setBackgroundColor(Color.rgb(12,17,25)) }
+        val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(28),dp(12),dp(28),dp(12));setBackgroundColor(OrbitPalette.window) }
         root.addView(label(provider,26f))
         status = label("",14f);root.addView(status)
         body = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
@@ -59,7 +59,7 @@ class ScraperActivity : Activity() {
     private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
     private fun rowBackground(focused:Boolean)=GradientDrawable().apply {
         setColor(Color.TRANSPARENT);cornerRadius=dp(16).toFloat()
-        setStroke(dp(1),if(focused) Color.rgb(5,97,195) else Color.rgb(38,49,65))
+        setStroke(dp(1),if(focused) OrbitPalette.highlight else OrbitPalette.outline)
     }
     private fun label(value:String,size:Float=16f) = TextView(this).apply { text=value;textSize=size;setTextColor(Color.WHITE);setPadding(dp(4),dp(5),dp(4),dp(5)) }
     private fun action(title:String,run:()->Unit) {

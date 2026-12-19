@@ -11,13 +11,13 @@ import java.util.concurrent.Executors
 class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,private val exit:(()->Unit)?=null,
     private val changed:()->Unit) {
     companion object { private val worker=Executors.newSingleThreadExecutor() }
-    private val blue=Color.rgb(5,97,195)
-    private val muted=Color.rgb(148,161,180)
+    private val blue=OrbitPalette.highlight
+    private val muted=OrbitPalette.muted
     private val wide get() = activity.resources.configuration.screenWidthDp >= 600
     val view=LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(8), dp(6), dp(8), dp(6))
-        setBackgroundColor(Color.rgb(12,17,25))
+        setBackgroundColor(OrbitPalette.window)
     }
     var initialFocus:View=view
         private set

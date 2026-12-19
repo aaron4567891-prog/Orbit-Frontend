@@ -45,7 +45,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
     private var previewIndex=0
     private var previewTicket=0
     private val totalLabel=TextView(activity).apply { textSize=24f;setTextColor(Color.WHITE);typeface=android.graphics.Typeface.DEFAULT_BOLD }
-    private val slotLabel=TextView(activity).apply { textSize=14f;setTextColor(Color.rgb(148,161,180)) }
+    private val slotLabel=TextView(activity).apply { textSize=14f;setTextColor(OrbitPalette.muted) }
     private fun dp(value:Int)=(value*activity.resources.displayMetrics.density).toInt()
     private val start=Button(activity).apply {
         text="Start scraping";isFocusable=true;isFocusableInTouchMode=true;isAllCaps=false;textSize=17f;setTextColor(Color.WHITE);SelectionStyle.apply(this)
@@ -73,7 +73,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
                 layoutParams = AbsListView.LayoutParams(-1, tileHeight)
                 background=android.graphics.drawable.GradientDrawable().apply {
                     setColor(Color.TRANSPARENT);cornerRadius=dp(12).toFloat()
-                    setStroke(dp(2),Color.rgb(38,49,65))
+                    setStroke(dp(2),OrbitPalette.outline)
                 }
                 addView(ImageView(activity).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
@@ -99,7 +99,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
                     maxLines = 1
                     includeFontPadding = false
                     ellipsize = android.text.TextUtils.TruncateAt.START
-                    setTextColor(if (item.issue) Color.rgb(255,185,110) else Color.rgb(148,161,180))
+                    setTextColor(if (item.issue) Color.rgb(255,185,110) else OrbitPalette.muted)
                 }, LinearLayout.LayoutParams(-1, -2))
                 addView(scraperProgressBar(activity).apply {
                     max = item.mediaTotal.coerceAtLeast(1)
@@ -111,7 +111,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
     private val grid=ResponsiveGridView(activity, 150).apply {
         horizontalSpacing=dp(12);verticalSpacing=tileSpacing;stretchMode=GridView.STRETCH_COLUMN_WIDTH
         isFocusable=true;isFocusableInTouchMode=true;defaultFocusHighlightEnabled=false
-        selector=android.graphics.drawable.GradientDrawable().apply { setColor(Color.TRANSPARENT);cornerRadius=dp(12).toFloat();setStroke(dp(2),Color.rgb(5,97,195)) }
+        selector=android.graphics.drawable.GradientDrawable().apply { setColor(Color.TRANSPARENT);cornerRadius=dp(12).toFloat();setStroke(dp(2),OrbitPalette.highlight) }
         setDrawSelectorOnTop(true);adapter=gridAdapter
         setOnItemClickListener { _,_,position,_ ->
             selectTile(position);requestFocus()

@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 class AppsPanel(private val activity: Activity, private val navigate: (Int) -> Unit, private val leave: () -> Unit, private val showNavigation:Boolean=true) {
     lateinit var view: LinearLayout
         private set
-    private val blue = Color.rgb(5, 97, 195)
+    private val blue = OrbitPalette.highlight
     private val worker = Executors.newSingleThreadExecutor()
     private var generation = 0
     private var allApps = emptyList<InstalledApps.Entry>()
@@ -40,7 +40,7 @@ class AppsPanel(private val activity: Activity, private val navigate: (Int) -> U
     private fun build(state: Bundle? = null) {
         displayId = state?.getInt("display") ?: UserDataStore.int(activity, "appDisplay", activity.windowManager.defaultDisplay.displayId)
         val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(28), dp(12), dp(28), dp(12)); setBackgroundColor(Color.rgb(12, 17, 25))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(28), dp(12), dp(28), dp(12)); setBackgroundColor(OrbitPalette.window)
         }
         if(showNavigation)root.addView(NavigationTabs.view(activity, 1) { tab -> if (tab != 1) navigate(tab) })
         search = EditText(activity).apply {

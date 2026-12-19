@@ -10,9 +10,19 @@ object SelectionStyle {
     fun apply(view: View) {
         val density = view.resources.displayMetrics.density
         fun outline(selected: Boolean) = GradientDrawable().apply {
+            if (OrbitPalette.glass) {
+                if (selected) OrbitPalette.glassRow(this, true, density) else { setColor(Color.TRANSPARENT); cornerRadius = 10 * density }
+                return@apply
+            }
+            if (OrbitPalette.filledRows) {
+                // The console look fills a focused control instead of outlining it.
+                setColor(if (selected) OrbitPalette.rowFill else Color.TRANSPARENT)
+                cornerRadius = 4 * density
+                return@apply
+            }
             setColor(Color.TRANSPARENT)
             cornerRadius = 10 * density
-            setStroke((2 * density).toInt().coerceAtLeast(1), if(selected) Color.rgb(5,97,195) else Color.rgb(38,49,65))
+            setStroke((2 * density).toInt().coerceAtLeast(1), if(selected) OrbitPalette.highlight else OrbitPalette.outline)
         }
         view.backgroundTintList = null
         view.defaultFocusHighlightEnabled = false

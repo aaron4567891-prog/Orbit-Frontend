@@ -99,7 +99,7 @@ class GameArtworkPanel(private val context: Activity, private val coverOnly: Boo
     private val description=metadataText(15f,"game-description").apply { maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END }
     private val details=metadataText(12f,"game-metadata").apply { maxLines=5 }
     private val empty = TextView(context).apply {
-        visibility=View.INVISIBLE; text = "No artwork"; textSize = 14f; setTextColor(Color.rgb(148,161,180)); gravity = Gravity.CENTER
+        visibility=View.INVISIBLE; text = "No artwork"; textSize = 14f; setTextColor(OrbitPalette.muted); gravity = Gravity.CENTER
     }
     val view = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), 0, dp(8))

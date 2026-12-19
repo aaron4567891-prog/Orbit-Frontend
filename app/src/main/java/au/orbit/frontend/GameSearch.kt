@@ -44,6 +44,7 @@ internal object GameSearch {
         val dp = { n: Int -> (n * density).toInt() }
         val glass = OrbitPalette.glass
         val dialog = Dialog(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+        HolidaySnow.cover(dialog.window)
         val field = EditText(activity).apply {
             hint = if (entries.size == 1) "Search 1 game…" else "Search ${entries.size} games…"
             setSingleLine(); keepKeyboardInline()

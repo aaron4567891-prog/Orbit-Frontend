@@ -9,7 +9,7 @@ import android.widget.*
 /** The same controller-friendly search keyboard on both displays. */
 class CompactAppKeyboard(private val activity:Activity,private val search:EditText,private val keyHeightDp:Int=38,
     private val finished:()->Unit):LinearLayout(activity) {
-    private val blue=Color.rgb(5,97,195)
+    private val blue=OrbitPalette.highlight
     private var numericKeys=false
     private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
     init { orientation=VERTICAL;visibility=View.GONE }
@@ -31,7 +31,7 @@ class CompactAppKeyboard(private val activity:Activity,private val search:EditTe
                     setPadding(0, 0, 0, 0); backgroundTintList = null; defaultFocusHighlightEnabled = false
                     fun paint(focus: Boolean) { background = GradientDrawable().apply {
                         setColor(Color.TRANSPARENT); cornerRadius = dp(5).toFloat()
-                        setStroke(dp(1), if (focus) blue else Color.rgb(38,49,65))
+                        setStroke(dp(1), if (focus) blue else OrbitPalette.outline)
                     } }
                     paint(false); setOnFocusChangeListener { _, focus -> paint(focus) }
                     setOnClickListener { action(label) }

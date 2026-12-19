@@ -48,7 +48,9 @@ internal object SystemTiles {
         if (tile.kind == Kind.EMPTY) EMPTY_LABEL else tile.label, "", tile.kind.label, emptySet())
 
     /** The systems with tiles placed after the systems they follow; tiles whose system is gone go last. */
-    fun merge(specs: List<SystemSpec>): List<SystemSpec> {
+    fun merge(specs: List<SystemSpec>): List<SystemSpec> = GameShortcuts.tiles() + mergePlaced(specs)
+
+    private fun mergePlaced(specs: List<SystemSpec>): List<SystemSpec> {
         val tiles = list()
         if (tiles.isEmpty()) return specs
         val byAnchor = tiles.groupBy { it.after }

@@ -41,7 +41,9 @@ internal object GameVideoGate {
 internal class LibraryVideoPreview(
     context: Context,
     private val cropToFill: Boolean = false,
-    private val audioPriority: Int = 1
+    private val audioPriority: Int = 1,
+    /** Hold a clip back while it opens on black, so it does not darken the still underneath. */
+    private val skipDarkOpening: Boolean = false
 ) : FrameLayout(context) {
     private val keepFrame = OrbitThemeArtwork.screen(context) == "bottom"
     private var active: GameVideoPreview? = null
@@ -113,6 +115,7 @@ internal class LibraryVideoPreview(
         }
 
         val next = GameVideoPreview(context, cropToFill, audioPriority, waitForTextureFrame = keepFrame)
+        next.skipDarkOpening = skipDarkOpening
         active = next
         next.frameReadyChanged = { ready ->
             if (active === next) {

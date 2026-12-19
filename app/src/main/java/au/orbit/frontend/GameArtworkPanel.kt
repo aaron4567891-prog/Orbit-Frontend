@@ -44,6 +44,8 @@ class GameArtworkPanel(private val context: Activity, private val coverOnly: Boo
     private var job: Future<*>? = null
     @Volatile private var generation = 0
     companion object {
+        /** Stills tried, in order, under a video background while the video starts. */
+        private val POSTER_FOLDERS = listOf("fanart", "screenshots")
         private val backgroundCache = object : LruCache<String, Map<String, Bitmap>>(32 * 1024 * 1024) {
             override fun sizeOf(key: String, value: Map<String, Bitmap>) =
                 maxOf(4096, value.values.sumOf { it.allocationByteCount })
@@ -137,8 +139,14 @@ class GameArtworkPanel(private val context: Activity, private val coverOnly: Boo
     fun show(system: SystemSpec, game: Game?, refresh: Boolean = false) =
         requestArtwork(system,game,refresh,showNow=true)
 
-    internal fun preload(system:SystemSpec,game:Game) =
+    /** Called once, when artwork asked for with preload is ready. */
+    private var preloaded: (() -> Unit)? = null
+    internal fun preload(system:SystemSpec,game:Game,loaded:(() -> Unit)?=null) {
+        preloaded?.invoke()
+        preloaded = loaded
         requestArtwork(system,game,refresh=false,showNow=false)
+        if (pending == null && job == null && currentArtwork != null) preloaded?.let { preloaded = null; it() }
+    }
 
     private fun hasImageBackground(screen: String, paths: Map<String, String>, hidden: Set<String>): Boolean {
         if (GameCustomArtwork.HERO in hidden) return false
@@ -320,6 +328,7 @@ class GameArtworkPanel(private val context: Activity, private val coverOnly: Boo
 
     private fun acceptArtwork(artwork:Artwork) {
         if(displayWhenReady)display(artwork) else currentArtwork=artwork
+        preloaded?.let { preloaded = null; it() }
     }
     private fun cancelLoad() {
         pending?.let(handler::removeCallbacks);pending=null
@@ -435,7 +444,15 @@ class GameArtworkPanel(private val context: Activity, private val coverOnly: Boo
                         else categoryImage(category)
                     image?.let { category.folder to it }
                 }.toMap()
-            val media = if (heroMedia == null) images else images + heroMedia
+            // A video background takes a moment to start. A still of the game sits under it meanwhile,
+            // so the screen shows the game at once instead of the plain theme until the video's first frame.
+            val poster = if (heroMedia == null && background == "videos" && videoUri != null)
+                ScreenMediaSettings.categories.filter { it.folder in POSTER_FOLDERS && it.folder !in hidden }
+                    .sortedBy { POSTER_FOLDERS.indexOf(it.folder) }
+                    .firstNotNullOfOrNull { images[it.folder] ?: categoryImage(it) }
+                else null
+            val media = (if (heroMedia == null) images else images + heroMedia) +
+                listOfNotNull(poster?.let { GameMediaBackground.POSTER to it })
             return Artwork(null,null,null,videoUri=videoUri,media=media, hideBackground = GameCustomArtwork.HERO in hidden)
         }
         if(mediaMode!=null) {

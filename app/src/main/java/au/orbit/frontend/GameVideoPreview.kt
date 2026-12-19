@@ -25,8 +25,16 @@ class GameVideoPreview(
     private val waitForTextureFrame: Boolean = false
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private companion object {
+        /** Longest a clip stays hidden waiting for its picture after a black opening. */
+        const val DARK_OPENING_MS = 2500L
+        /** Average brightness (0-255) below which a frame counts as black. */
+        const val DARK_FRAME_LUMA = 28
         // All previews run on the UI thread, including the companion display.
         val playingPreviews = linkedSetOf<GameVideoPreview>()
+        /** Lets finished players go in order, one at a time, off the screen's thread. */
+        val releaser: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+            Thread(task, "OrbitVideoRelease").apply { isDaemon = true }
+        }
         var audiblePreview: GameVideoPreview? = null
 
         fun selectAudiblePreview() {
@@ -51,6 +59,10 @@ class GameVideoPreview(
     private var textureUpdated = false
     internal var hasVisibleFrame = false
         private set
+    /** Many scraped clips fade in from black; such a clip stays hidden until its picture shows, for at most DARK_OPENING_MS. */
+    internal var skipDarkOpening = false
+    private var revealBy = 0L
+    private val probe by lazy { android.graphics.Bitmap.createBitmap(16, 9, android.graphics.Bitmap.Config.ARGB_8888) }
     private var videoWidth = 0
     private var videoHeight = 0
     private var audioFocused = false
@@ -112,12 +124,19 @@ class GameVideoPreview(
         renderingStarted = false
         textureUpdated = false
         hasVisibleFrame = false
+        revealBy = 0L
         animate().cancel()
         alpha=0f
         frameReadyChanged?.invoke(false)
         releaseAudio()
-        player?.release();player=null
-        surface?.release();surface=null
+        // Releasing a player waits on the media server for tens of milliseconds, long enough to stall a slide or a
+        // tab change, so the finished one is silenced at once and let go away from the screen's thread.
+        val finished = player; val finishedSurface = surface
+        player = null; surface = null
+        if (finished != null || finishedSurface != null) {
+            runCatching { finished?.setVolume(0f, 0f) }
+            releaser.execute { runCatching { finished?.release() }; runCatching { finishedSurface?.release() } }
+        }
     }
 
     private fun releaseAudio() {
@@ -178,9 +197,24 @@ class GameVideoPreview(
 
     private fun revealFrame() {
         if (!renderingStarted || (waitForTextureFrame && !textureUpdated) || hasVisibleFrame) return
+        if (skipDarkOpening) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (revealBy == 0L) revealBy = now + DARK_OPENING_MS
+            if (now < revealBy && frameDark()) return
+        }
         hasVisibleFrame = true
         alpha = 1f
         frameReadyChanged?.invoke(true)
+    }
+
+    private fun frameDark(): Boolean {
+        val frame = runCatching { getBitmap(probe) }.getOrNull() ?: return false
+        var total = 0L
+        for (y in 0 until frame.height) for (x in 0 until frame.width) {
+            val c = frame.getPixel(x, y)
+            total += (299 * android.graphics.Color.red(c) + 587 * android.graphics.Color.green(c) + 114 * android.graphics.Color.blue(c)) / 1000
+        }
+        return total / (frame.width * frame.height) < DARK_FRAME_LUMA
     }
 
     private fun startVideo() {
@@ -228,10 +262,11 @@ class GameVideoPreview(
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture,w:Int,h:Int) { fit();startVideo() }
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture,w:Int,h:Int) { fit() }
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
-        if (waitForTextureFrame && player != null && !textureUpdated) {
+        if (player == null || hasVisibleFrame) return
+        if (waitForTextureFrame && !textureUpdated) {
             textureUpdated = true
             revealFrame()
-        }
+        } else if (skipDarkOpening) revealFrame()
     }
     override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean { releasePlayback();return true }
     override fun onWindowVisibilityChanged(visibility: Int) {

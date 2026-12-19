@@ -31,7 +31,7 @@ internal class GameMediaBackground(private val context:Context):Drawable() {
     private fun currentBitmap():Bitmap? {
         val custom=media[GameCustomArtwork.HERO]
         if(custom==null && mode=="off")return null
-        return custom ?: media[mode]
+        return custom ?: media[mode] ?: media[POSTER].takeIf { mode == "videos" }
     }
     private fun isPhysicalMedia() = mode == "physicalmedia" && GameCustomArtwork.HERO !in media
     /** True once game artwork, not the theme fallback, is the background. */
@@ -57,8 +57,9 @@ internal class GameMediaBackground(private val context:Context):Drawable() {
         // The page transition already fades a newly opened game list in. Fading its first artwork
         // in from the dark theme background as well dimmed the page mid-transition, which showed
         // on Thor as the Systems page blinking. Artwork that arrives later still uses the setting.
+        // In Ember the first game art appears at once as Orbit opens, as on the top screen.
         val openingArtwork = !shownArtwork && after != null &&
-            android.os.SystemClock.uptimeMillis() - createdAt < OPENING_ARTWORK_MS
+            (OrbitPalette.glass || android.os.SystemClock.uptimeMillis() - createdAt < OPENING_ARTWORK_MS)
         if (after != null) shownArtwork = true
         val shouldAnimate = !openingArtwork && when (animation) {
             TransitionSettings.ArtworkAnimation.DEFAULT -> enteringMedia || leavingMedia || blendArtwork
@@ -157,8 +158,11 @@ internal class GameMediaBackground(private val context:Context):Drawable() {
     override fun setColorFilter(filter:ColorFilter?)=Unit
     @Deprecated("Deprecated in Android") override fun getOpacity()=PixelFormat.OPAQUE
 
-    private companion object {
+    companion object {
+        /** A still of the game drawn under a video background until the video's first frame. */
+        const val POSTER = "videoPoster"
+
         /** First artwork within this long of a game list opening appears with the page, not after it. */
-        const val OPENING_ARTWORK_MS = 350L
+        private const val OPENING_ARTWORK_MS = 350L
     }
 }

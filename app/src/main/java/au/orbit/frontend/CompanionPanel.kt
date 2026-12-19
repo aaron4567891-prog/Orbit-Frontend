@@ -51,8 +51,11 @@ class CompanionPanel(private val activity:MainActivity) {
                 view.showBrowse(OrbitThemeArtwork.background(activity))
             }
             mediaHost.visibility=android.view.View.GONE
-            status.visibility=if(selected==null)android.view.View.VISIBLE else android.view.View.GONE
-            heading.visibility=if(selected==null)android.view.View.VISIBLE else android.view.View.GONE
+            // No placeholder while Orbit is loading (the theme is not known yet), nor in Ember at all:
+            // the screen keeps its background until a game is selected.
+            val placeholder=selected==null && !OrbitPalette.glass && DualScreenCoordinator.libraryShown()
+            status.visibility=if(placeholder)android.view.View.VISIBLE else android.view.View.GONE
+            heading.visibility=if(placeholder)android.view.View.VISIBLE else android.view.View.GONE
             heading.text="◉  ORBIT  /  SECOND SCREEN"
             selected?.system?.let { system ->
                 val first = DualScreenCoordinator.firstGameForArtwork(system)
@@ -67,8 +70,8 @@ class CompanionPanel(private val activity:MainActivity) {
         showGame(selection.first,selection.second,refresh)
     }
 
-    internal fun preloadGame(system:SystemSpec,game:Game) {
-        if(mediaActive)prepareArtwork().preload(system,game)
+    internal fun preloadGame(system:SystemSpec,game:Game,loaded:(() -> Unit)?=null) {
+        if(mediaActive)prepareArtwork().preload(system,game,loaded) else loaded?.invoke()
     }
 
     internal fun previewWheelBackground(system: SystemSpec, game: Game) {

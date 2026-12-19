@@ -71,10 +71,12 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
     internal fun libraryReady()=schedule()
     internal fun hasLibraryHost()=mainHost.get()?.let { !it.showingCompanion && !it.isDestroyed && !it.isFinishing }==true
     fun mediaSelection(): Pair<SystemSpec,Game>? = mainHost.get()?.companionSelection()
+    /** False while the other screen is still loading. */
+    internal fun libraryShown() = mainHost.get()?.libraryShown ?: true
     internal fun adjacentGames(game: Game) = mainHost.get()?.adjacentGames(game).orEmpty()
-    internal fun prepareGameArtwork(host:MainActivity,system:SystemSpec,game:Game) {
-        if(mainHost.get()===host)panel.get()?.takeIf { !it.isDestroyed && !it.isFinishing }
-            ?.preloadCompanionGame(system,game)
+    internal fun prepareGameArtwork(host:MainActivity,system:SystemSpec,game:Game,loaded:(() -> Unit)?=null) {
+        val companion = if(mainHost.get()===host)panel.get()?.takeIf { !it.isDestroyed && !it.isFinishing } else null
+        companion?.preloadCompanionGame(system,game,loaded) ?: loaded?.invoke()
     }
     internal fun showGameArtwork(host:MainActivity,system:SystemSpec,game:Game) {
         if(mainHost.get()===host)panel.get()?.takeIf { !it.isDestroyed && !it.isFinishing }

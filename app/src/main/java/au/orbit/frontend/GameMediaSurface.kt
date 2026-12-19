@@ -14,10 +14,12 @@ internal class GameMediaSurface(context:Context,val content:View, audioPriority:
         /** Setting (0/1, off by default): the top screen's art blends into the next instead of cutting. */
         const val ART_CROSSFADE_KEY="topArtCrossfade"
         const val ART_CROSSFADE_MS=220
+        /** In Ember, how long the fan art shows before the game's video fades in over it. */
+        const val VIDEO_AFTER_POSTER_MS=2000L
         fun artCrossfadeEnabled(view: TransitionSettings.View) = TransitionSettings.flag(ART_CROSSFADE_KEY, view)
     }
     private val backdrop=GameMediaBackground(context)
-    private val video=LibraryVideoPreview(context, cropToFill = true, audioPriority = audioPriority)
+    private val video=LibraryVideoPreview(context, cropToFill = true, audioPriority = audioPriority, skipDarkOpening = true)
     private val shade=View(context).apply { setBackgroundColor(Color.argb(32,0,0,0));visibility=GONE }
     private var playing:Uri?=null
     /** The background currently shown (or being faded to), separate from a transition wrapper. */
@@ -74,7 +76,10 @@ internal class GameMediaSurface(context:Context,val content:View, audioPriority:
                 video.fadeOut()
             } else {
                 video.visibility = VISIBLE
-                video.show(next, 0)
+                // Ember shows the game's fan art first and brings the video in a moment later.
+                val wait = if (OrbitPalette.glass && GameMediaBackground.POSTER in media) VIDEO_AFTER_POSTER_MS else 0L
+                if (wait > 0) video.fadeOut()
+                video.show(next, wait)
             }
         }
     }

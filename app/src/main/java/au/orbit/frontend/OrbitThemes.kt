@@ -23,7 +23,11 @@ object OrbitThemes {
         val libraryScreen:String = "top",
         val systemLogos:Map<String,String> = emptyMap(),
         /** Per system: "hero/top", "hero/bottom" or "logo" entries the user removed, including bundled defaults. */
-        val removedSystemArtwork:Map<String,Set<String>> = emptyMap()) {
+        val removedSystemArtwork:Map<String,Set<String>> = emptyMap(),
+        /** The Systems view the theme switches to when applied (a SystemsAppearance name), if it has one. */
+        val systemsView:String? = null,
+        /** A whole-interface look the theme switches on: "steam" draws the library and menus like a console's. */
+        val style:String? = null) {
         fun json()=JSONObject().put("format","orbit-native").put("version",1).put("id",id).put("name",name)
             .put("description",description).put("systemLayout",systemLayout).put("gameListFraction",listFraction).put("libraryScreen",libraryScreen)
             .put("colors",JSONObject().put("background",hex(background)).put("surface",hex(surface))
@@ -34,7 +38,12 @@ object OrbitThemes {
             .put("systemImages",JSONObject().apply { systemImages.toSortedMap().forEach { (system,images) -> put(system,JSONObject(images)) } })
             .put("systemLogos",JSONObject(systemLogos.toSortedMap()))
             .put("removedSystemArtwork",JSONObject().apply { removedSystemArtwork.toSortedMap().forEach { (system,entries) -> put(system,org.json.JSONArray(entries.sorted())) } })
-            .put("systemArtworkOverrides",JSONObject().apply { systemArtworkOverrides.toSortedMap().forEach { (system,screens) -> put(system,org.json.JSONArray(screens.sorted())) } }).toString(2)
+            .put("systemArtworkOverrides",JSONObject().apply { systemArtworkOverrides.toSortedMap().forEach { (system,screens) -> put(system,org.json.JSONArray(screens.sorted())) } })
+            .apply { if(systemsView!=null)put("systemsView",systemsView); if(style!=null)put("style",style) }.toString(2)
+        /** This theme with [preset]'s name, colours, layout and look, keeping its own artwork choices. */
+        fun withDesignOf(preset:Theme)=copy(name=preset.name,description=preset.description,background=preset.background,
+            surface=preset.surface,accent=preset.accent,text=preset.text,muted=preset.muted,systemLayout=preset.systemLayout,
+            listFraction=preset.listFraction,systemsView=preset.systemsView,style=preset.style)
         fun image(role:String,screen:String)=artwork.firstOrNull { it.role==role && it.screen==screen }?.file
         fun heroImage(screen:String,systemId:String?=null)=if(systemId!=null && heroRemoved(systemId,screen))null
             else systemId?.let { systemHeroes[it]?.get(screen) } ?: image("hero",screen)
@@ -163,7 +172,11 @@ object OrbitThemes {
             require(validSystemId(system) && values.isNotEmpty() && values.all { it in removableArtwork }) { "Invalid removed system artwork" }
             system to values
         }
-        return Theme(id,name,json.optString("description"),color("background"),color("surface"),color("accent"),color("text"),color("muted"),layout,fraction.toFloat(),artwork,visible,heroes,overrides,images,libraryScreen,logos,removed)
+        val systemsView=json.optString("systemsView").takeIf { it.isNotBlank() }
+        require(systemsView==null || systemsView.matches(Regex("[A-Z_]{1,40}"))) { "Invalid Systems view" }
+        val style=json.optString("style").takeIf { it.isNotBlank() }
+        require(style==null || style.matches(Regex("[a-z-]{1,40}"))) { "Invalid style" }
+        return Theme(id,name,json.optString("description"),color("background"),color("surface"),color("accent"),color("text"),color("muted"),layout,fraction.toFloat(),artwork,visible,heroes,overrides,images,libraryScreen,logos,removed,systemsView,style)
     }
     private const val ICONIC_RELEASE_KEY="systemBackgrounds.iconicReleased"
     /** Iconic pack heroes saved before SteamGridDB defaults were bundled; user-chosen art carries no pack label. */
@@ -192,7 +205,13 @@ object OrbitThemes {
         val saved=UserDataStore.nativeThemeSources(context).mapNotNull { source -> runCatching { parse(source) }.getOrNull() }
         saved.filterNot { it.id in retiredThemes }.forEach { theme ->
             val preset=loaded[theme.id]
-            loaded[theme.id]=if(theme.id==SPLIT_THEME && preset!=null)theme.copy(name=preset.name) else theme
+            loaded[theme.id]=when {
+                preset==null -> theme
+                theme.id==SPLIT_THEME -> theme.copy(name=preset.name)
+                // A built-in theme's design comes from the app, so updates reach it; the user's artwork stays.
+                isBuiltIn(theme.id) -> theme.withDesignOf(preset)
+                else -> theme
+            }
         }
         runCatching { releaseIconicPackHeroes(context,loaded) }
         val migration=if(DualScreenCoordinator.hasLegacyBottomLayout(context) && saved.none { it.id==SPLIT_THEME })runCatching {
@@ -215,10 +234,12 @@ object OrbitThemes {
     fun apply(context:Context,theme:Theme) {
         OrbitThemeArtwork.prepare(context,theme)
         UserDataStore.put(context,"settings","nativeTheme",theme.id)
+        // A theme built around one Systems view switches to it; the user can still change it afterwards.
+        theme.systemsView?.let { UserDataStore.put(context,"settings","systemsAppearance",it) }
         DualScreenCoordinator.cacheThemeLayout(context,theme.libraryScreen)
         OrbitThemeArtwork.prepare(context,theme)
     }
-    internal fun isBuiltIn(id:String)=id in retiredThemes || id=="midnight" || id==SPLIT_THEME
+    internal fun isBuiltIn(id:String)=id in retiredThemes || id=="midnight" || id=="slate" || id=="ember" || id==SPLIT_THEME
     fun canDelete(theme:Theme)=!isBuiltIn(theme.id)
     fun delete(context:Context,theme:Theme) {
         require(canDelete(theme)) { "Built-in Orbit themes cannot be deleted" }

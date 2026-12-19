@@ -186,7 +186,7 @@ class OrbitThemesTest {
     }
     @Test fun allNativePresetsRoundTripWithoutLosingTheirLayoutOrColors() {
         val presets=folder.listFiles()!!.filter { it.extension=="json" }.map { OrbitThemes.parse(it.readText()) }
-        assertEquals(setOf("midnight","orbit-split"),presets.map { it.id }.toSet())
+        assertEquals(setOf("ember","midnight","orbit-split","slate"),presets.map { it.id }.toSet())
         presets.forEach { assertEquals(it,OrbitThemes.parse(it.json())) }
         val midnight=presets.single { it.id=="midnight" }
         assertEquals("artwork",midnight.systemLayout)
@@ -231,5 +231,27 @@ class OrbitThemesTest {
         assertEquals("artwork/new.png",chosen.heroImage("top","psx"))
         assertFalse(chosen.logoRemoved("psx"))
         assertThrows(IllegalArgumentException::class.java) { original.withSystemArtworkRemoved("psx","system/top",true) }
+    }
+    @Test fun themeCanChooseItsSystemsView() {
+        val slate=OrbitThemes.parse(File(folder,"slate.json").readText())
+        assertEquals("HOME",slate.systemsView)
+        assertEquals(slate,OrbitThemes.parse(slate.json()))
+        assertNull(OrbitThemes.parse(File(folder,"midnight.json").readText()).systemsView)
+        val invalid=JSONObject(slate.json()).put("systemsView","home; drop")
+        assertThrows(IllegalArgumentException::class.java) { OrbitThemes.parse(invalid.toString()) }
+    }
+    @Test fun themeCanTurnOnTheConsoleLook() {
+        val slate=OrbitThemes.parse(File(folder,"slate.json").readText())
+        assertEquals("steam",slate.style)
+        assertEquals("steam",OrbitThemes.parse(slate.json()).style)
+        assertNull(OrbitThemes.parse(File(folder,"midnight.json").readText()).style)
+        // A copy saved before the look existed takes it from the app's own theme, keeping its artwork.
+        val saved=slate.copy(style=null,accent=0).withSystemLogo("psx","artwork/logo.png")
+        val updated=saved.withDesignOf(slate)
+        assertEquals("steam",updated.style)
+        assertEquals(slate.accent,updated.accent)
+        assertEquals("artwork/logo.png",updated.systemLogos["psx"])
+        val invalid=JSONObject(slate.json()).put("style","Steam!")
+        assertThrows(IllegalArgumentException::class.java) { OrbitThemes.parse(invalid.toString()) }
     }
 }

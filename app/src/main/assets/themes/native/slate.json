@@ -1,0 +1,6 @@
+{
+  "format": "orbit-native", "version": 1, "id": "slate", "name": "Slate",
+  "description": "Laid out like SteamOS: a Home screen of recent games, a cover grid library with game pages and a green Play button, and side panels for the menus.",
+  "systemLayout": "artwork", "gameListFraction": 0.44, "systemsView": "HOME", "style": "steam",
+  "colors": {"background": "#1a2a37", "surface": "#23262f", "accent": "#1a9fff", "text": "#ffffff", "muted": "#898f9b"}
+}

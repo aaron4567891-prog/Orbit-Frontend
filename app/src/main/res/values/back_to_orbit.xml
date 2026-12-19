@@ -1,4 +1,4 @@
 <resources>
-    <string name="back_to_orbit_label">Orbit: Back to frontend</string>
-    <string name="back_to_orbit_description">Returns the companion screen to Orbit when physical Back or B is pressed in another app on that display. Replaces that app’s normal Back action. Orbit checks the active window’s app and display to limit this shortcut to the companion screen. No screen text is saved or sent.</string>
+    <string name="back_to_orbit_label">Orbit controller shortcuts</string>
+    <string name="back_to_orbit_description">Lets Orbit’s controller shortcuts work in other apps. While a game Orbit launched is open, Select + Y returns to Orbit, and Select + X opens the keyboard on the game’s text box; both can be turned off in Orbit’s Controller settings. On the companion screen, physical Back or B returns to Orbit, in place of that app’s normal Back action. Orbit checks only the active window’s app and display, and finds a text box for Select + X. No screen text is saved or sent.</string>
 </resources>

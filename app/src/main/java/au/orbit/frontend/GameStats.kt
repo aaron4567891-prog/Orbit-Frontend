@@ -45,14 +45,20 @@ internal object GameStats {
         UserDataStore.put(context, SECTION, SESSION_KEY, JSONObject().put("game", key).put("start", now).toString())
     }
 
-    /** Ends the open session and adds its time. Returns the game's key when time was added. */
-    fun endSession(context: Context, now: Long = System.currentTimeMillis()): String? {
+    /** Whether a game Orbit launched is being played: its session is open until Orbit is back in front. */
+    fun playing(context: Context) = UserDataStore.string(context, SECTION, SESSION_KEY) != null
+
+    /**
+     * Ends the open session and adds its time. Returns the game's key when time was added. [left] is set when the
+     * player chose to leave the game (Select + Y), so even a session shorter than [MIN_SESSION_MS] ends.
+     */
+    fun endSession(context: Context, now: Long = System.currentTimeMillis(), left: Boolean = false): String? {
         val saved = UserDataStore.cachedString(SECTION, SESSION_KEY) ?: return null
         val session = runCatching { JSONObject(saved) }.getOrNull()
         val key = session?.optString("game")?.takeIf(String::isNotBlank)
         val elapsed = now - (session?.optLong("start") ?: now)
         // Too soon after launching: the game is still starting, so the session stays open.
-        if (key != null && elapsed in 0 until MIN_SESSION_MS) return null
+        if (!left && key != null && elapsed in 0 until MIN_SESSION_MS) return null
         UserDataStore.put(context, SECTION, SESSION_KEY, null)
         if (key == null || elapsed < 0) return null
         val data = all()

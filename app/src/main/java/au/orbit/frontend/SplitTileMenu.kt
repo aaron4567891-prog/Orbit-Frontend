@@ -398,7 +398,8 @@ internal class SplitTileMenu(
             true
         }
         KeyEvent.KEYCODE_BUTTON_SELECT -> {
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+            // Ember leaves Select alone, so it opens no system or tile menu there.
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !OrbitPalette.glass) {
                 if (shortcutSelected) editTile() else settings()
             }
             true

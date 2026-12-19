@@ -15,16 +15,19 @@ import android.view.MotionEvent
 import android.view.View
 
 /**
- * The glow look's Theatre: film and television services as square glass tiles under the library's tab bar.
+ * The glow look's shelves of apps: the Theatre (film and television services) and PS Remote Play, as square
+ * glass tiles under the library's tab bar.
  * Each tile shows the app's own icon when it is installed, or the service's name drawn in its colour.
  */
 internal class GlowTheatreView(
     context: Context,
     private val theme: OrbitThemes.Theme,
-    private val apps: List<App>,
+    private var apps: List<App>,
     /** The library's tabs, and which of them this is. */
-    private val tabs: List<String>,
-    private val currentTab: Int,
+    private var tabs: List<String>,
+    private var currentTab: Int,
+    /** The shelf's name: the Theatre, or PS Remote Play. */
+    private var title: String,
     private val close: () -> Unit,
     private val switchTab: (Int) -> Unit
 ) : View(context) {
@@ -36,6 +39,7 @@ internal class GlowTheatreView(
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val card = RectF()
     private val mark = Path()
+    private val heavy = Typeface.create("sans-serif-black", Typeface.NORMAL)
 
     init {
         isFocusable = true
@@ -48,7 +52,13 @@ internal class GlowTheatreView(
     private val columns get() = 6
     private val side get() = width * 0.125f
     private val gap get() = width * 0.0188f
-    private val gridTop get() = height * 0.32f
+    /** Where the library's pages begin on this screen and how tall they are, so the shelf lines up with them. */
+    private val pageTop: Float get() {
+        getLocationOnScreen(location)
+        return if (GlowStyle.libraryTop >= 0) (GlowStyle.libraryTop - location[1]).toFloat() else 0f
+    }
+    private val pageHeight get() = if (GlowStyle.libraryHeight > 0) GlowStyle.libraryHeight.toFloat() else height.toFloat()
+    private val gridTop get() = pageTop + pageHeight * 0.32f
     private fun rowSize(row: Int) = minOf(columns, apps.size - row * columns)
     /** A row with fewer tiles than fit sits in the middle of the screen. */
     private fun tileLeft(index: Int): Float {
@@ -57,6 +67,13 @@ internal class GlowTheatreView(
         return (width - wide) / 2f + (index % columns) * (side + gap)
     }
     private fun tileTop(index: Int) = gridTop + (index / columns) * (side + gap)
+
+    /** Shows another shelf in place of this one, its tab row sliding across as the library's does. */
+    fun show(apps: List<App>, currentTab: Int, title: String, tabs: List<String> = this.tabs) {
+        this.apps = apps; this.currentTab = currentTab; this.title = title; this.tabs = tabs
+        cursor = 0
+        invalidate()
+    }
 
     private fun move(dx: Int, dy: Int) {
         if (apps.isEmpty()) return
@@ -75,8 +92,8 @@ internal class GlowTheatreView(
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) move(1, 0)
             KeyEvent.KEYCODE_DPAD_UP -> if (down) move(0, -1)
             KeyEvent.KEYCODE_DPAD_DOWN -> if (down) move(0, 1)
-            KeyEvent.KEYCODE_BUTTON_L1 -> if (down && event.repeatCount == 0) switchTab(-1)
-            KeyEvent.KEYCODE_BUTTON_R1 -> if (down && event.repeatCount == 0) switchTab(1)
+            KeyEvent.KEYCODE_BUTTON_L1 -> if (NavigationTabs.steps(event)) switchTab(-1)
+            KeyEvent.KEYCODE_BUTTON_R1 -> if (NavigationTabs.steps(event)) switchTab(1)
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (released) apps.getOrNull(cursor)?.open?.invoke()
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> if (released) close()
             else -> return false
@@ -94,35 +111,31 @@ internal class GlowTheatreView(
         return true
     }
 
+    private val location = IntArray(2)
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
         GlowStyle.drawBase(canvas, paint, theme, w, 0f, h)
-        // The library's tab band across the top.
-        val band = h * 0.132f
-        paint.color = Color.argb(60, 0, 0, 0)
-        canvas.drawRect(0f, 0f, w, band, paint)
-        paint.color = Color.argb(40, 255, 255, 255)
-        canvas.drawRect(0f, band - density, w, band, paint)
-        val cy = h * 0.061f
-        GlowStyle.drawShoulder(canvas, paint, text, "L1", w * 0.028f, cy, h)
-        GlowStyle.drawShoulder(canvas, paint, text, "R1", w - w * 0.028f, cy, h)
+        // The library's tab row and heading, standing exactly where the library's pages draw them.
+        val offset = pageTop
+        val rowHeight = pageHeight
         canvas.save()
-        canvas.clipRect(w * 0.05f, 0f, w * 0.95f, band)
-        GlowStyle.drawTabs(canvas, paint, text, tabs, currentTab, w * 0.06f, cy, h, theme.accent)
-        canvas.restore()
+        canvas.translate(0f, offset)
+        GlowStyle.drawLibraryTabs(canvas, paint, text, tabs, currentTab, w, rowHeight, -offset, theme.accent, this)
         // Its name and how many it holds.
         text.typeface = GlowStyle.MEDIUM
-        text.textSize = h * 0.034f
+        text.textSize = rowHeight * 0.034f
         text.letterSpacing = 0f
-        text.color = Color.WHITE
+        text.color = GlowStyle.ink()
         text.textAlign = Paint.Align.LEFT
-        canvas.drawText("Theatre", w * 0.028f, h * 0.225f, text)
-        val after = w * 0.028f + text.measureText("Theatre") + h * 0.03f
+        canvas.drawText(title, w * 0.028f, rowHeight * 0.225f, text)
+        val after = w * 0.028f + text.measureText(title) + rowHeight * 0.03f
         text.typeface = Typeface.DEFAULT
-        text.textSize = h * 0.022f
-        text.color = Color.argb(190, 255, 255, 255)
-        canvas.drawText(if (apps.size == 1) "(1 app)" else "(${apps.size} apps)", after, h * 0.225f, text)
+        text.textSize = rowHeight * 0.022f
+        text.color = GlowStyle.ink(190)
+        canvas.drawText(if (apps.size == 1) "(1 app)" else "(${apps.size} apps)", after, rowHeight * 0.225f, text)
+        canvas.restore()
 
         for (pass in 0..1) for (index in apps.indices) {
             val lit = index == cursor
@@ -141,7 +154,7 @@ internal class GlowTheatreView(
         if (lit) canvas.scale(1.07f, 1.07f, card.centerX(), card.centerY())
         // A grey pane of glass.
         paint.shader = null; paint.style = Paint.Style.FILL
-        paint.color = Color.argb(if (lit) 120 else 92, 120, 124, 136)
+        paint.color = if (GlowStyle.light) Color.argb(if (lit) 120 else 90, 255, 255, 255) else Color.argb(if (lit) 120 else 92, 120, 124, 136)
         val radius = h * 0.016f
         canvas.drawRoundRect(card, radius, radius, paint)
         paint.style = Paint.Style.STROKE
@@ -169,7 +182,7 @@ internal class GlowTheatreView(
             }
             else -> {
                 // The service's name, heavy and in its own colour.
-                text.typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+                text.typeface = heavy
                 text.textSize = side * 0.24f
                 text.letterSpacing = -0.03f
                 text.color = app.color
@@ -184,7 +197,7 @@ internal class GlowTheatreView(
         }
         text.typeface = if (lit) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         text.textSize = h * 0.021f
-        text.color = Color.WHITE
+        text.color = GlowStyle.ink()
         text.textAlign = Paint.Align.CENTER
         val name = TextUtils.ellipsize(app.name, text, side * 0.9f, TextUtils.TruncateAt.END).toString()
         canvas.drawText(name, cx, card.top + side * 0.9f, text)

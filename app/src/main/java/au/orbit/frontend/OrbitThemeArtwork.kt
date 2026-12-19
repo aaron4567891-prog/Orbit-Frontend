@@ -354,8 +354,10 @@ object OrbitThemeArtwork {
                 if(luminance>GLASS_LUMINANCE)canvas.drawColor(Color.argb(((1f-GLASS_LUMINANCE/luminance)*255).toInt(),0,0,0))
             }
             canvas.drawColor(SystemsPanel.glassTint(theme))
+            drawGlassSheen(canvas,panel,topEdge)
         } else canvas.drawColor(SystemsPanel.fillColor(style,theme))
         canvas.restoreToCount(checkpoint)
+        if(style==SystemsPanel.Style.GLASS)drawGlassShadow(canvas,panel,topEdge)
         if(SystemsPanel.border()) {
             val stroke=(panel.height()*0.003f).coerceIn(1.5f,3f)
             panelPaint.style=Paint.Style.STROKE
@@ -365,6 +367,40 @@ object OrbitThemeArtwork {
             if(topEdge)canvas.drawLine(panel.left,panel.top+stroke/2,panel.right,panel.top+stroke/2,panelPaint)
             else canvas.drawLine(panel.right-stroke/2,panel.top,panel.right-stroke/2,panel.bottom,panelPaint)
         }
+    }
+    private val glassPaint=Paint(Paint.ANTI_ALIAS_FLAG)
+    private fun gradient(x0:Float,y0:Float,x1:Float,y1:Float,vararg stops:Pair<Float,Int>)=
+        android.graphics.LinearGradient(x0,y0,x1,y1,stops.map { it.second }.toIntArray(),stops.map { it.first }.toFloatArray(),android.graphics.Shader.TileMode.CLAMP)
+    /** What makes the panel read as glass: light catching its surface, and a bright rim along its open edge. */
+    private fun drawGlassSheen(canvas:Canvas,panel:RectF,topEdge:Boolean) {
+        glassPaint.style=Paint.Style.FILL
+        // Light falls across the surface from the top left and fades out.
+        glassPaint.shader=gradient(panel.left,panel.top,panel.left+panel.width()*0.9f,panel.top+panel.height()*0.75f,
+            0f to Color.argb(54,255,255,255),0.45f to Color.argb(12,255,255,255),1f to Color.argb(0,255,255,255))
+        canvas.drawRect(panel,glassPaint)
+        // A soft bright rim just inside the open edge, like the thickness of the glass.
+        val rim=(minOf(panel.width(),panel.height())*0.018f).coerceIn(3f,10f)
+        if(topEdge) {
+            glassPaint.shader=gradient(0f,panel.top,0f,panel.top+rim,0f to Color.argb(110,255,255,255),1f to Color.argb(0,255,255,255))
+            canvas.drawRect(panel.left,panel.top,panel.right,panel.top+rim,glassPaint)
+        } else {
+            glassPaint.shader=gradient(panel.right,0f,panel.right-rim,0f,0f to Color.argb(110,255,255,255),1f to Color.argb(0,255,255,255))
+            canvas.drawRect(panel.right-rim,panel.top,panel.right,panel.bottom,glassPaint)
+        }
+        glassPaint.shader=null
+    }
+    /** A soft shadow beside the open edge, so the panel sits above the artwork. */
+    private fun drawGlassShadow(canvas:Canvas,panel:RectF,topEdge:Boolean) {
+        val depth=(minOf(panel.width(),panel.height())*0.06f).coerceIn(8f,28f)
+        glassPaint.style=Paint.Style.FILL
+        if(topEdge) {
+            glassPaint.shader=gradient(0f,panel.top,0f,panel.top-depth,0f to Color.argb(70,0,0,0),1f to Color.argb(0,0,0,0))
+            canvas.drawRect(panel.left,panel.top-depth,panel.right,panel.top,glassPaint)
+        } else {
+            glassPaint.shader=gradient(panel.right,0f,panel.right+depth,0f,0f to Color.argb(70,0,0,0),1f to Color.argb(0,0,0,0))
+            canvas.drawRect(panel.right,panel.top,panel.right+depth,panel.bottom,glassPaint)
+        }
+        glassPaint.shader=null
     }
     fun hero(context:Context,canvas:Canvas,area:RectF,theme:OrbitThemes.Theme,system:SystemSpec?=null):Boolean {
         val bitmap=image(context,theme,"hero",system) ?: return false

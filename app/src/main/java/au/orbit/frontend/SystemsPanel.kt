@@ -10,7 +10,7 @@ internal object SystemsPanel {
     /** Width in pixels of the softened copy of the hero shown through the glass: fewer pixels, more blur. */
     enum class Blur(val label: String, val pixels: Int) { CLEAR("Clear", 224), SOFT("Soft", 96), FROSTED("Frosted", 48) }
     /** How strongly the panel colour tints the glass (0–255). */
-    enum class Tint(val label: String, val alpha: Int) { LIGHT("Light", 30), MEDIUM("Medium", 80), STRONG("Strong", 140), NONE("None", 0) }
+    enum class Tint(val label: String, val alpha: Int) { LIGHT("Light", 26), MEDIUM("Medium", 60), STRONG("Strong", 100), NONE("None", 0) }
     /** Panel colour; null follows the style (white frost for glass, grey for solid) or the theme accent. */
     enum class Colour(val label: String, val rgb: Int?) {
         AUTO("Auto", null), GREY("Grey", 0xFF5F646B.toInt()), CHARCOAL("Charcoal", 0xFF1F2329.toInt()),
@@ -44,7 +44,8 @@ internal object SystemsPanel {
     fun tint() = Tint.entries.getOrElse(UserDataStore.cachedInt(TINT_KEY, 0)) { Tint.LIGHT }
     fun colour() = Colour.entries.getOrElse(UserDataStore.cachedInt(COLOUR_KEY, 0)) { Colour.AUTO }
     fun border() = UserDataStore.cachedInt(BORDER_KEY, 1) != 0
-    fun logoColour() = LogoColour.entries.getOrElse(UserDataStore.cachedInt(LOGO_COLOUR_KEY, 0)) { LogoColour.AUTO }
+    // Logos keep their own colours unless a colour has been chosen.
+    fun logoColour() = LogoColour.entries.getOrElse(UserDataStore.cachedInt(LOGO_COLOUR_KEY, LogoColour.ORIGINAL.ordinal)) { LogoColour.ORIGINAL }
     fun borderColour() = BorderColour.entries.getOrElse(UserDataStore.cachedInt(BORDER_COLOUR_KEY, 0)) { BorderColour.AUTO }
 
     /** The opaque panel colour for [style]. */
@@ -58,10 +59,10 @@ internal object SystemsPanel {
         val color = fillColor(Style.GLASS, theme)
         return Color.argb(tint().alpha, Color.red(color), Color.green(color), Color.blue(color))
     }
-    fun borderColor(style: Style, theme: OrbitThemes.Theme): Int = when (val colour = borderColour()) {
-        BorderColour.AUTO -> if (style == Style.GLASS) Color.argb(150, 255, 255, 255) else LogoHalo.WINDOW_BORDER
-        BorderColour.ACCENT -> theme.accent
-        else -> colour.rgb!!
+    /** The outline takes the panel's own colour, a little see-through on glass. */
+    fun borderColor(style: Style, theme: OrbitThemes.Theme): Int {
+        val color = fillColor(style, theme)
+        return Color.argb(if (style == Style.GLASS) 190 else 255, Color.red(color), Color.green(color), Color.blue(color))
     }
 
     /** Share of the screen heroes keep their logo clear of: the panel when shown, else the logo column. */

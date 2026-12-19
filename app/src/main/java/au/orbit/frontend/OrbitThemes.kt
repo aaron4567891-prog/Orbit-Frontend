@@ -102,8 +102,19 @@ object OrbitThemes {
     private val fallback=Theme("midnight","Orbit Midnight","Deep blue, original console illustrations and a spacious game media view. Designed for Orbit's two screens.",
         0xff081a32.toInt(),0xff102c4b.toInt(),0xff1679da.toInt(),0xfff4f8ff.toInt(),0xff9bb6d3.toInt(),"artwork",0.44f)
     @Volatile private var themes=listOf(fallback)
+    /** The themes as designed, before Ember's chosen colours are laid over them. */
+    @Volatile private var designed=listOf(fallback)
+    /** Lays the chosen glow colours over the themes again, after they change. */
+    fun recolour(context:Context) { themes=designed.map { GlowColours.dress(context,it) } }
     fun list()=themes
-    fun current()=themes.firstOrNull { it.id==UserDataStore.cachedString("settings","nativeTheme") }
+    /** A theme being drawn as a preview, on the thread drawing it, so every part of the look draws in its colours. */
+    @Volatile private var previewing:Pair<Thread,Theme>?=null
+    fun <T> drawingPreview(theme:Theme,draw:()->T):T {
+        previewing=Thread.currentThread() to theme
+        try { return draw() } finally { previewing=null }
+    }
+    fun current()=previewing?.takeIf { it.first===Thread.currentThread() }?.second
+        ?: themes.firstOrNull { it.id==UserDataStore.cachedString("settings","nativeTheme") }
         ?: themes.firstOrNull { it.id=="midnight" } ?: fallback
     fun parse(source:String):Theme {
         val json=JSONObject(source)
@@ -227,7 +238,8 @@ object OrbitThemes {
         loaded.values.filter { preset -> saved.none { it.id==preset.id } && (preset.id!=SPLIT_THEME || migration==null) }.forEach { preset ->
             runCatching { UserDataStore.saveNativeTheme(context,preset.id,preset.json()) }
         }
-        themes=loaded.values.toList()
+        designed=loaded.values.toList()
+        themes=designed.map { GlowColours.dress(context,it) }
         if(migration?.isFailure!=true)DualScreenCoordinator.cacheThemeLayout(context,current().libraryScreen)
         OrbitThemeArtwork.prepare(context,current())
     }

@@ -2,5 +2,5 @@
   "format": "orbit-native", "version": 1, "id": "ember", "name": "Ember",
   "description": "Full-colour game art across the whole screen, with the game's logo top-left and a row of rounded covers below; the selected one glows. Game pages open as a floating card.",
   "systemLayout": "artwork", "gameListFraction": 0.44, "systemsView": "HOME", "style": "glow",
-  "colors": {"background": "#120a0d", "surface": "#2a1419", "accent": "#e63950", "text": "#ffffff", "muted": "#b9a6ab"}
+  "colors": {"background": "#d4d4d6", "surface": "#c8a2d8", "accent": "#0078d4", "text": "#1b1b1b", "muted": "#5f6670"}
 }

@@ -191,27 +191,27 @@ internal object DeckStyle {
         val right = w - w * 0.018f
         rect.set(right - content - padX * 2, cy - half, right, cy + half)
         paint.shader = null; paint.style = Paint.Style.FILL
-        paint.color = Color.argb(115, 60, 45, 40)
+        paint.color = if (GlowStyle.light) Color.argb(120, 255, 255, 255) else Color.argb(115, 60, 45, 40)
         canvas.drawRoundRect(rect, half, half, paint)
         paint.style = Paint.Style.STROKE; paint.strokeWidth = density
         paint.color = Color.argb(80, 255, 255, 255)
         canvas.drawRoundRect(rect, half, half, paint)
         paint.style = Paint.Style.FILL
-        paint.color = Color.WHITE
+        paint.color = GlowStyle.ink()
         var x = rect.left + padX
         // Search first: a magnifying glass, tappable, then a fine divider.
         searchBounds.set(rect.left, rect.top, x + icon + space * 0.5f, rect.bottom)
-        paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.5f * density; paint.color = Color.WHITE
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.5f * density; paint.color = GlowStyle.ink()
         val lens = icon * 0.3f
         canvas.drawCircle(x + icon * 0.42f, cy - icon * 0.08f, lens, paint)
         canvas.drawLine(x + icon * 0.42f + lens * 0.72f, cy - icon * 0.08f + lens * 0.72f, x + icon * 0.9f, cy + icon * 0.42f, paint)
         paint.style = Paint.Style.FILL
         x += icon + space
-        paint.color = Color.argb(90, 255, 255, 255)
+        paint.color = GlowStyle.ink(90)
         canvas.drawRect(x - space * 0.5f, cy - half * 0.5f, x - space * 0.5f + density, cy + half * 0.5f, paint)
         x += space * 0.4f
         for ((index, path) in pillIcons.withIndex()) {
-            paint.color = if (on.getOrElse(index) { true }) Color.WHITE else Color.argb(80, 255, 255, 255)
+            paint.color = if (on.getOrElse(index) { true }) GlowStyle.ink() else GlowStyle.ink(80)
             canvas.save()
             canvas.translate(x, cy - icon / 2f)
             canvas.scale(icon / 24f, icon / 24f)
@@ -220,22 +220,22 @@ internal object DeckStyle {
             x += icon + space
         }
         // A fine divider between the marks and the battery.
-        paint.color = Color.argb(90, 255, 255, 255)
+        paint.color = GlowStyle.ink(90)
         canvas.drawRect(x - space * 0.5f, cy - half * 0.5f, x - space * 0.5f + density, cy + half * 0.5f, paint)
         x += space * 0.4f
         val baseline = cy - (text.ascent() + text.descent()) / 2f
-        text.color = Color.WHITE
+        text.color = GlowStyle.ink()
         text.textAlign = Paint.Align.LEFT
         if (battery >= 0) {
             rect.set(x, cy - bh / 2f, x + bw, cy + bh / 2f)
-            paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.2f * density; paint.color = Color.WHITE
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.2f * density; paint.color = GlowStyle.ink()
             canvas.drawRoundRect(rect, bh * 0.2f, bh * 0.2f, paint)
             paint.style = Paint.Style.FILL
             canvas.drawRect(rect.right, cy - bh * 0.22f, rect.right + bh * 0.15f, cy + bh * 0.22f, paint)
             val inset = paint.strokeWidth + density * 0.6f
             rect.inset(inset, inset)
             rect.right = rect.left + rect.width() * (battery / 100f).coerceIn(0.05f, 1f)
-            paint.color = if (battery <= 15) Color.rgb(230, 72, 60) else Color.WHITE
+            paint.color = if (battery <= 15) Color.rgb(230, 72, 60) else GlowStyle.ink()
             canvas.drawRect(rect, paint)
             x += bw + h * 0.01f
             canvas.drawText(level, x, baseline, text)
@@ -331,12 +331,16 @@ internal class DeckRowLabel(context: Context) : android.widget.TextView(context)
     private val box = RectF()
     private val arrow = android.graphics.Path()
 
+    /** The glow look draws Winhanced's rows: the state on a second line, and a switch, a drop-down box or an arrow. */
+    private val glass = OrbitPalette.glass
+
     init {
         isSingleLine = true
-        minHeight = (40 * density).toInt()
+        minHeight = ((if (glass) 56 else 40) * density).toInt()
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (glass) { drawGlass(canvas); return }
         val label = text?.toString().orEmpty()
         val split = label.indexOf("  ·  ")
         val title = if (split >= 0) label.substring(0, split) else label
@@ -382,6 +386,105 @@ internal class DeckRowLabel(context: Context) : android.widget.TextView(context)
         val shown = android.text.TextUtils.ellipsize(title, text, (right - paddingLeft).coerceAtLeast(0f),
             android.text.TextUtils.TruncateAt.END).toString()
         canvas.drawText(shown, paddingLeft.toFloat(), cy - (text.ascent() + text.descent()) / 2f, text)
+    }
+
+    /**
+     * As Winhanced draws a setting: its name, and under it the state ("Enabled" in the accent, "Off", or the value);
+     * on the right a switch for On and Off, a drop-down box for any other value, or a round arrow for a row that opens a page.
+     */
+    private fun drawGlass(canvas: Canvas) {
+        val label = text?.toString().orEmpty()
+        val split = label.indexOf("  ·  ")
+        val title = if (split >= 0) label.substring(0, split) else label
+        val raw = if (split >= 0) label.substring(split + 5).takeIf { it.isNotBlank() } else null
+        // A value marked "› " belongs to a row that opens its own options: it shows under the name, with the round arrow.
+        val opens = raw?.startsWith("› ") == true
+        val value = if (opens) null else raw
+        val text = paint
+        val size = text.textSize
+        val cy = height / 2f
+        var right = width - paddingRight.toFloat()
+        val switch = when { value.equals("On", true) -> true; value.equals("Off", true) -> false; else -> null }
+        fill.style = Paint.Style.FILL
+        when {
+            switch != null -> {
+                val trackW = 50 * density; val trackH = 26 * density
+                box.set(right - trackW, cy - trackH / 2f, right, cy + trackH / 2f)
+                if (switch) {
+                    fill.color = DeckStyle.ACCENT
+                    canvas.drawRoundRect(box, trackH / 2f, trackH / 2f, fill)
+                } else {
+                    fill.style = Paint.Style.STROKE; fill.strokeWidth = 1.5f * density
+                    fill.color = GlowStyle.ink(210)
+                    box.inset(fill.strokeWidth / 2f, fill.strokeWidth / 2f)
+                    canvas.drawRoundRect(box, trackH / 2f, trackH / 2f, fill)
+                    fill.style = Paint.Style.FILL
+                }
+                fill.color = if (switch) Color.WHITE else GlowStyle.ink()
+                canvas.drawCircle(if (switch) box.right - trackH / 2f else box.left + trackH / 2f, cy, trackH * (if (switch) 0.36f else 0.3f), fill)
+                right = box.left - 16 * density
+            }
+            value != null -> {
+                text.textSize = size * 0.88f
+                val pad = 12 * density; val mark = 10 * density
+                val boxW = (text.measureText(value) + pad * 2.6f + mark).coerceIn(width * 0.24f, width * 0.46f)
+                val boxH = minOf(height - 12 * density, 34 * density)
+                box.set(right - boxW, cy - boxH / 2f, right, cy + boxH / 2f)
+                fill.color = if (GlowStyle.light) Color.argb(200, 255, 255, 255) else Color.argb(34, 255, 255, 255)
+                canvas.drawRoundRect(box, 6 * density, 6 * density, fill)
+                fill.style = Paint.Style.STROKE; fill.strokeWidth = density
+                fill.color = if (GlowStyle.light) GlowStyle.ink(40) else Color.argb(70, 255, 255, 255)
+                canvas.drawRoundRect(box, 6 * density, 6 * density, fill)
+                // A small open chevron pointing down, as Winhanced's drop-downs have.
+                fill.strokeWidth = 1.4f * density; fill.strokeCap = Paint.Cap.ROUND
+                fill.color = GlowStyle.ink()
+                val mx = box.right - pad - mark / 2f
+                canvas.drawLine(mx - mark / 2f, cy - mark * 0.22f, mx, cy + mark * 0.26f, fill)
+                canvas.drawLine(mx, cy + mark * 0.26f, mx + mark / 2f, cy - mark * 0.22f, fill)
+                fill.style = Paint.Style.FILL; fill.strokeCap = Paint.Cap.BUTT
+                text.color = GlowStyle.ink()
+                val shown = android.text.TextUtils.ellipsize(value, text, box.width() - pad * 2.6f - mark,
+                    android.text.TextUtils.TruncateAt.END).toString()
+                canvas.drawText(shown, box.left + pad, cy - (text.ascent() + text.descent()) / 2f, text)
+                text.textSize = size
+                right = box.left - 16 * density
+            }
+            else -> {
+                // A round arrow: this row opens a page or does something.
+                val r = 15 * density
+                val cx = right - r
+                fill.style = Paint.Style.STROKE; fill.strokeWidth = 1.3f * density; fill.strokeCap = Paint.Cap.ROUND
+                fill.color = GlowStyle.ink(200)
+                canvas.drawCircle(cx, cy, r - fill.strokeWidth, fill)
+                val a = r * 0.3f
+                canvas.drawLine(cx - a * 0.45f, cy - a, cx + a * 0.55f, cy, fill)
+                canvas.drawLine(cx + a * 0.55f, cy, cx - a * 0.45f, cy + a, fill)
+                fill.style = Paint.Style.FILL; fill.strokeCap = Paint.Cap.BUTT
+                right = cx - r - 16 * density
+            }
+        }
+        val status = when (switch) { true -> "Enabled"; false -> "Off"; null -> if (opens) raw?.drop(2) else value }
+        val room = (right - paddingLeft).coerceAtLeast(0f)
+        text.color = currentTextColor
+        val shownTitle = android.text.TextUtils.ellipsize(title, text, room, android.text.TextUtils.TruncateAt.END).toString()
+        if (status == null) {
+            canvas.drawText(shownTitle, paddingLeft.toFloat(), cy - (text.ascent() + text.descent()) / 2f, text)
+            return
+        }
+        val gap = 2 * density
+        val titleHeight = text.descent() - text.ascent()
+        text.textSize = size * 0.76f
+        val statusHeight = text.descent() - text.ascent()
+        text.textSize = size
+        val top = cy - (titleHeight + gap + statusHeight) / 2f
+        canvas.drawText(shownTitle, paddingLeft.toFloat(), top - text.ascent(), text)
+        text.textSize = size * 0.76f
+        // As in Winhanced, a switched-on or chosen value is in the accent; a row that opens a page names its state plainly.
+        text.color = if (switch == false || opens) GlowStyle.ink(if (opens) 185 else 170) else DeckStyle.ACCENT
+        val shownStatus = android.text.TextUtils.ellipsize(status, text, room, android.text.TextUtils.TruncateAt.END).toString()
+        canvas.drawText(shownStatus, paddingLeft.toFloat(), top + titleHeight + gap - text.ascent(), text)
+        text.textSize = size
+        text.color = currentTextColor
     }
 }
 

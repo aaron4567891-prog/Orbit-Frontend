@@ -10,14 +10,19 @@ import java.util.concurrent.Executors
 /** Gallery and authoring for original Orbit themes. */
 class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,private val exit:(()->Unit)?=null,
     private val changed:()->Unit) {
-    companion object { private val worker=Executors.newSingleThreadExecutor() }
+    companion object {
+        private val worker=Executors.newSingleThreadExecutor()
+        /** The console looks' previews, drawn by their own screens, kept by theme, colours and page. */
+        private val looks=HashMap<String,Bitmap>()
+    }
     private val blue=OrbitPalette.highlight
     private val muted=OrbitPalette.muted
     private val wide get() = activity.resources.configuration.screenWidthDp >= 600
     val view=LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(8), dp(6), dp(8), dp(6))
-        setBackgroundColor(OrbitPalette.window)
+        // In Ember it opens in the settings' glass panel, which shows through it.
+        setBackgroundColor(if (OrbitPalette.glass) Color.TRANSPARENT else OrbitPalette.window)
     }
     var initialFocus:View=view
         private set
@@ -30,8 +35,9 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
     private var galleryColumns = columns
     init { gallery(false) }
     private fun dp(value:Int)=(value*activity.resources.displayMetrics.density).toInt()
-    private fun text(value:String,size:Float,color:Int=Color.WHITE)=TextView(activity).apply { text=value;textSize=size;setTextColor(color) }
+    private fun text(value:String,size:Float,color:Int=GlowStyle.ink())=TextView(activity).apply { text=value;textSize=size;setTextColor(color) }
     private fun background(focused:Boolean=false)=GradientDrawable().apply {
+        if (OrbitPalette.glass) { OrbitPalette.glassRow(this,focused,activity.resources.displayMetrics.density); return@apply }
         setColor(Color.rgb(20,29,42));cornerRadius=dp(14).toFloat();setStroke(dp(if(focused)2 else 1),if(focused)blue else Color.rgb(38,51,68))
     }
     private fun focusable(row:View,click:()->Unit) {
@@ -50,7 +56,7 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
         }
     }
     private fun action(label:String,click:()->Unit)=Button(activity).apply {
-        text=label;isAllCaps=false;textSize=14f;setTextColor(Color.WHITE);backgroundTintList=null;focusable(this,click)
+        text=label;isAllCaps=false;textSize=14f;setTextColor(GlowStyle.ink());backgroundTintList=null;focusable(this,click)
         setPadding(dp(6), 0, dp(6), 0)
     }
     private fun toolbar(title: String, back: (() -> Unit)? = null) = LinearLayout(activity).apply {
@@ -78,6 +84,40 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
             view.descendantFocusability=policy
         }
     }
+    /**
+     * Slate's and Ember's own Home and game list, drawn off screen at the screen's size with a few sample games and
+     * shrunk, so a preview looks just as the theme will. Other looks, and the two-screen layout, are sketched instead.
+     */
+    private fun lookPreview(theme:OrbitThemes.Theme,games:Boolean):Bitmap? {
+        if(!DeckStyle.active(theme) || theme.libraryScreen=="bottom")return null
+        val key="${theme.id}/$games/${theme.background}/${theme.accent}"
+        looks[key]?.let { return it }
+        val metrics=activity.resources.displayMetrics
+        val w=maxOf(metrics.widthPixels,metrics.heightPixels).coerceAtLeast(960); val h=(w*9/16)
+        val picks=listOf("psx","snes","gba","n64","genesis").mapNotNull { id -> SystemCatalog.entries.firstOrNull { it.id==id } }
+        val spec=picks.firstOrNull() ?: return null
+        val titles=listOf("Crash Bandicoot: Warped","Final Fantasy VII","Gran Turismo","Spyro the Dragon","Tekken 3","Metal Gear Solid",
+            "Ape Escape","MediEvil","Driver","Resident Evil 2","Silent Hill","Tony Hawk's Pro Skater 2")
+        val sample=titles.mapIndexed { i,title -> Game(title,android.net.Uri.parse("orbit-preview://game/$i")) }
+        val artwork=GameLogoRows(activity)
+        val drawn=runCatching { OrbitThemes.drawingPreview(theme) {
+            val glow=DeckStyle.glow(theme)
+            val view:View=when {
+                games -> DeckLibraryView(activity,theme,spec,sample,picks.map { it.title to 184 },0,artwork,1,false,{},{},{},{})
+                glow -> GlowHomeView(activity,theme,sample.take(3).map { spec to it },picks,artwork,{ 184 },
+                    listOf("General","Libraries","Performance","Integrations"),0,{},{ _,_ -> },{ _,_ -> },{},{},{},{},{},5,{},{},{ _,_ -> })
+                else -> HomeView(activity,theme,sample.take(4).map { spec to it },picks,artwork,{ 184 },0,{},{ _,_ -> },{ _,_ -> },{})
+            }
+            view.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY))
+            view.layout(0,0,w,h)
+            val full=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(full))
+            Bitmap.createScaledBitmap(full,960,540,true).also { if(it!==full)full.recycle() }
+        } }.getOrNull() ?: return null
+        looks[key]=drawn
+        return drawn
+    }
+
     private fun preview(theme:OrbitThemes.Theme,games:Boolean=false)=object:View(activity) {
         val paint=Paint(Paint.ANTI_ALIAS_FLAG)
         val split=theme.libraryScreen=="bottom"
@@ -87,6 +127,11 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
         override fun onDraw(canvas:Canvas) {
             val scale = minOf(width / 960f, height / 540f)
             canvas.drawColor(theme.background)
+            lookPreview(theme,games)?.let { look ->
+                val left=(width-960*scale)/2; val top=(height-540*scale)/2
+                paint.isFilterBitmap=true;canvas.drawBitmap(look,null,RectF(left,top,left+960*scale,top+540*scale),paint)
+                return
+            }
             val checkpoint = canvas.save()
             canvas.translate((width - 960 * scale) / 2, (height - 540 * scale) / 2)
             canvas.scale(scale, scale)
@@ -163,15 +208,18 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
     }
     private fun gallery(focus:Boolean=true) {
         retainFocus();details=null;returnFromTool=null;controls.clear();view.removeAllViews()
-        val header = toolbar(if (wide) "Themes" else "", exit)
+        // Ember's panel already names the page, and B goes back from it.
+        val header = if (OrbitPalette.glass) LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+            else toolbar(if (wide) "Themes" else "", exit)
         val create=action("＋ Create theme",::createTheme)
         val reload=action("Reload") { worker.execute {
             val result=runCatching { OrbitThemes.refresh(activity) }
             activity.runOnUiThread { if(!activity.isDestroyed)result.onSuccess { gallery() }.onFailure { error(it) } }
         } }
         controls.add(create);controls.add(reload)
-        header.addView(create, if (wide) LinearLayout.LayoutParams(dp(150), dp(44)) else LinearLayout.LayoutParams(0, dp(44), 1.5f))
-        header.addView(reload, if (wide) LinearLayout.LayoutParams(dp(90), dp(44)) else LinearLayout.LayoutParams(0, dp(44), 1f))
+        header.addView(create, if (OrbitPalette.glass) LinearLayout.LayoutParams(0, dp(44), 1.5f).apply { marginEnd = dp(8) }
+            else if (wide) LinearLayout.LayoutParams(dp(150), dp(44)) else LinearLayout.LayoutParams(0, dp(44), 1.5f))
+        header.addView(reload, if (wide && !OrbitPalette.glass) LinearLayout.LayoutParams(dp(90), dp(44)) else LinearLayout.LayoutParams(0, dp(44), 1f))
         view.addView(header)
         val horizontalInset = if (exit == null) 16 else 48
         val availableWidth = activity.resources.configuration.screenWidthDp - horizontalInset

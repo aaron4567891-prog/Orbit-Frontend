@@ -3875,14 +3875,31 @@ open class MainActivity : Activity() {
                     val panel = scraperPanel()
                     val mainScrapingTab = !scrapingPage && subpage == null
                     val startRow = optionRows.size
-                    panel.attach(detail) {
+                    val chooseSystems = {
                         if (mainScrapingTab) {
                             showCategory(index, enter = true, subpage = Subpage("Systems", returnToParent(startRow)))
                         } else if (subpage == null) openScrapingPage(3)
                         else showCategory(index, enter = true, subpage = Subpage("Systems", subpage.back))
                     }
-                    optionRows.addAll(panel.navigationRows)
-                    first = panel.navigationRows.firstOrNull { it.isEnabled && it.visibility == View.VISIBLE }
+                    if (OrbitPalette.glass) {
+                        // Ember: Start scraping is a row like the others, and the glass panel beside it shows the
+                        // progress, each game's tile filling with its artwork as it downloads.
+                        val progress = panel.attachProgress(chooseSystems)
+                        val start = option(panel.startLabel, "Scrape artwork for the chosen systems. The progress and each game's artwork show here as it downloads.") { panel.toggle() }
+                        GlowDetailPanel.media[start] = { progress.also { (it.parent as? ViewGroup)?.removeView(it) } }
+                        val problems = option("Show games with scrape issues", "List the games whose artwork could not be found or saved.") { panel.showProblems() }
+                        problems.visibility = if (panel.hasProblems) View.VISIBLE else View.GONE
+                        panel.labelChanged = {
+                            (start.getChildAt(0) as? TextView)?.let { if (it.text.toString() != panel.startLabel) it.text = panel.startLabel }
+                            problems.visibility = if (panel.hasProblems) View.VISIBLE else View.GONE
+                            if (start.hasFocus()) GlowDetailPanel.find(start.rootView)?.show(start)
+                        }
+                        first = start
+                    } else {
+                        panel.attach(detail, chooseSystems)
+                        optionRows.addAll(panel.navigationRows)
+                        first = panel.navigationRows.firstOrNull { it.isEnabled && it.visibility == View.VISIBLE }
+                    }
                     if (mainScrapingTab) {
                         detail.addView(text("Scraper settings", 21f).apply { typeface = Typeface.DEFAULT_BOLD })
                         listOf(

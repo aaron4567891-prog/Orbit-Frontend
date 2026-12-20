@@ -23,7 +23,10 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
     private var provider="ScreenScraper"
     private var queuedGames: Int? = null
     private var problemGames = emptyList<String>()
-    private val status=TextView(activity).apply { textSize=15f;setTextColor(Color.WHITE) }
+    /** Ember: the start button is a settings row, and the progress shows in the glass panel beside the list. */
+    private val glass = OrbitPalette.glass
+    private val ink get() = if (glass) GlowStyle.ink() else Color.WHITE
+    private val status=TextView(activity).apply { textSize=15f;setTextColor(if (OrbitPalette.glass) GlowStyle.ink(210) else Color.WHITE) }
     private data class GameProgress(val spec:SystemSpec,val game:Game,var phase:String="Searching",var mediaTotal:Int=0,var finished:Boolean=false,var issue:Boolean=false,var currentMedia:String?=null,var requested:List<String> = emptyList(),val saved:MutableMap<String,String> = linkedMapOf(),var thumbnail:android.graphics.Bitmap?=null,var thumbnailPath:String?=null)
     private data class ScrapeTarget(val spec: SystemSpec, val game: Game, val plan: ScrapePolicy.MediaPlan)
     private data class TaskResult(val slot:Int,val spec:SystemSpec,val game:Game,val result:Result<String>)
@@ -33,7 +36,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
     private var workerSlots:Int?=null
     private var selectedTile=0
     private val tileSpacing = dp(8)
-    private val gridHeight = (activity.resources.displayMetrics.heightPixels - dp(270)).coerceAtLeast(dp(248))
+    private val gridHeight = if (glass) dp(236) else (activity.resources.displayMetrics.heightPixels - dp(270)).coerceAtLeast(dp(248))
     private var gridRefreshPending = false
     private val previewWorker=Executors.newSingleThreadExecutor()
     private var popup:AlertDialog?=null
@@ -44,8 +47,8 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
     private var popupPath:String?=null
     private var previewIndex=0
     private var previewTicket=0
-    private val totalLabel=TextView(activity).apply { textSize=24f;setTextColor(Color.WHITE);typeface=android.graphics.Typeface.DEFAULT_BOLD }
-    private val slotLabel=TextView(activity).apply { textSize=14f;setTextColor(OrbitPalette.muted) }
+    private val totalLabel=TextView(activity).apply { textSize=if (OrbitPalette.glass) 20f else 24f;setTextColor(if (OrbitPalette.glass) GlowStyle.ink() else Color.WHITE);typeface=android.graphics.Typeface.DEFAULT_BOLD }
+    private val slotLabel=TextView(activity).apply { textSize=14f;setTextColor(if (OrbitPalette.glass) GlowStyle.ink(170) else OrbitPalette.muted) }
     private fun dp(value:Int)=(value*activity.resources.displayMetrics.density).toInt()
     private val start=Button(activity).apply {
         text="Start scraping";isFocusable=true;isFocusableInTouchMode=true;isAllCaps=false;textSize=17f;setTextColor(Color.WHITE);SelectionStyle.apply(this)
@@ -69,11 +72,12 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
                 orientation=LinearLayout.VERTICAL;gravity=android.view.Gravity.CENTER;isFocusable=false
                 setPadding(dp(5), dp(3), dp(5), dp(4))
                 val dense = (workerSlots ?: 0) > 3
-                val tileHeight = if (dense) (gridHeight - tileSpacing) / 2 else dp(205)
+                val tileHeight = if (dense) (gridHeight - tileSpacing) / 2 else minOf(dp(205), gridHeight)
                 layoutParams = AbsListView.LayoutParams(-1, tileHeight)
                 background=android.graphics.drawable.GradientDrawable().apply {
-                    setColor(Color.TRANSPARENT);cornerRadius=dp(12).toFloat()
-                    setStroke(dp(2),OrbitPalette.outline)
+                    if (glass) OrbitPalette.glassRow(this, false, activity.resources.displayMetrics.density)
+                    else { setColor(Color.TRANSPARENT);cornerRadius=dp(12).toFloat()
+                    setStroke(dp(2),OrbitPalette.outline) }
                 }
                 addView(ImageView(activity).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
@@ -87,7 +91,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
                     maxLines = 1
                     includeFontPadding = false
                     ellipsize = android.text.TextUtils.TruncateAt.END
-                    setTextColor(Color.WHITE)
+                    setTextColor(ink)
                 }, LinearLayout.LayoutParams(-1, -2))
                 val media = item.currentMedia?.takeUnless { item.finished }
                 val phase = if (media == null) item.phase
@@ -99,7 +103,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
                     maxLines = 1
                     includeFontPadding = false
                     ellipsize = android.text.TextUtils.TruncateAt.START
-                    setTextColor(if (item.issue) Color.rgb(255,185,110) else OrbitPalette.muted)
+                    setTextColor(if (item.issue) Color.rgb(255,185,110) else if (glass) GlowStyle.ink(170) else OrbitPalette.muted)
                 }, LinearLayout.LayoutParams(-1, -2))
                 addView(scraperProgressBar(activity).apply {
                     max = item.mediaTotal.coerceAtLeast(1)
@@ -125,6 +129,27 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
         view.addView(grid,LinearLayout.LayoutParams(-1,gridHeight))
         refreshLabels()
     }
+    /** Called when the start row's label or the issues list changes (Ember's rows show them). */
+    var labelChanged: (() -> Unit)? = null
+    val startLabel: String get() = start.text.toString()
+    val hasProblems get() = !busy && problemGames.isNotEmpty()
+    /** The progress on its own (the counts, the status and the games' tiles), for Ember's glass panel. */
+    private val progress = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    fun attachProgress(chooseSystems: () -> Unit): LinearLayout {
+        this.chooseSystems = chooseSystems
+        listOf<android.view.View>(totalLabel, slotLabel, status, grid).forEach { (it.parent as? ViewGroup)?.removeView(it) }
+        progress.removeAllViews()
+        progress.addView(totalLabel); progress.addView(slotLabel)
+        progress.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(8) })
+        progress.addView(grid, LinearLayout.LayoutParams(-1, gridHeight))
+        // The tiles are for watching here; the list beside keeps the controller.
+        grid.isFocusable = false; grid.isFocusableInTouchMode = false
+        refreshLabels()
+        return progress
+    }
+    /** Starts scraping, or cancels it while it runs. */
+    fun toggle() { if (start.isEnabled) { if (busy) cancelScraping() else scrape() } }
+
     private fun refreshLabels() {
         if (!busy) {
             backgroundProgress?.finish()
@@ -156,6 +181,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
             }
         }
         updateGamePopup()
+        labelChanged?.invoke()
     }
     private fun cancelScraping() {
         cancelled.set(true)
@@ -179,7 +205,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
     }
     val navigationRows get()=listOf(start,resultsButton,grid)
 
-    private fun showProblems() {
+    fun showProblems() {
         val host = (activity as? MainActivity)?.popupContext() ?: activity
         val report = problemGames.sortedWith(String.CASE_INSENSITIVE_ORDER)
         val dialog = AlertDialog.Builder(host).setTitle("Scrape issues · ${report.size}")

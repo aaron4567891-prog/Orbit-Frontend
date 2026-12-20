@@ -1,9 +1,9 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.Activity
 import android.content.ComponentName
 import android.graphics.drawable.Drawable
-import au.orbit.frontend.SplitTileLayout.Tile
+import au.retrocove.frontend.SplitTileLayout.Tile
 import org.json.JSONObject
 
 /** Owns the saved tile positions and resolves Android shortcuts for one grid. */

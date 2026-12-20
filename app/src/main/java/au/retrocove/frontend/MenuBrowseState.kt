@@ -1,10 +1,10 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 /** Menu pages publish semantic state; Android's temporary focus is never a menu selection. */
 class MenuBrowseState {
     enum class Icon { SETTINGS, ARTWORK, EMULATOR, STORAGE, DISPLAY, SEARCH }
     private var scope:String?=null
-    private var page="Orbit menu"
+    private var page="Retro Cove menu"
     private var option:String?=null
     val title get()=option ?: page
     val key get()="menu/${scope.orEmpty()}/$page/$title"

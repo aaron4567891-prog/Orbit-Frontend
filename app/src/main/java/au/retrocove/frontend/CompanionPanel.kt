@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.graphics.Color
 import android.view.Gravity
@@ -71,7 +71,7 @@ class CompanionPanel(private val activity:MainActivity) {
             val placeholder=selected==null && !OrbitPalette.glass && DualScreenCoordinator.libraryShown()
             status.visibility=if(placeholder)android.view.View.VISIBLE else android.view.View.GONE
             heading.visibility=if(placeholder)android.view.View.VISIBLE else android.view.View.GONE
-            heading.text="◉  ORBIT  /  SECOND SCREEN"
+            heading.text="◉  RETRO COVE  /  SECOND SCREEN"
             selected?.system?.let { system ->
                 val first = DualScreenCoordinator.firstGameForArtwork(system)
                 if (first != null) preloadGame(system, first)
@@ -136,7 +136,7 @@ class CompanionPanel(private val activity:MainActivity) {
         browse.backdropChanged = { drawable, systemArtwork ->
             if (browse.visibility == android.view.View.VISIBLE) view.showBrowse(drawable, systemArtwork)
         }
-        heading=TextView(activity).apply { text = "◉  ORBIT  /  SECOND SCREEN"; textSize = 20f; maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;setTextColor(Color.rgb(113, 177, 255)) }
+        heading=TextView(activity).apply { text = "◉  RETRO COVE  /  SECOND SCREEN"; textSize = 20f; maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;setTextColor(Color.rgb(113, 177, 255)) }
         content.addView(heading)
         status = TextView(activity).apply { textSize = 20f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setPadding(24, 32, 24, 32) }
         content.addView(status,LinearLayout.LayoutParams(-1,0,1f))

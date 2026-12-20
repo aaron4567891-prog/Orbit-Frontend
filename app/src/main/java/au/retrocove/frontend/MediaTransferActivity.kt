@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.Activity
 import android.content.Intent
@@ -54,14 +54,22 @@ internal class MediaTransferPanel(
     val view = FrameLayout(activity)
     var initialFocus: View? = null
         private set
-    private val sources=listOf("neostation" to "NeoStation","neostation-personal" to "NeoStation Personal","es-de" to "ES-DE")
+    /** Frontends whose artwork folders it reads; "Any frontend" reads any folder sorted by system and artwork type. */
+    private val sources=listOf("auto" to "Any frontend","es-de" to "ES-DE","neostation" to "NeoStation",
+        "neostation-personal" to "NeoStation Personal","launchbox" to "LaunchBox","pegasus" to "Pegasus",
+        "retroarch" to "RetroArch thumbnails","skraper" to "Batocera, RetroPie or Skraper")
+    /** Where each frontend keeps its artwork on Android, for the folder picker to open on. */
+    private fun defaultFolder(id:String)=when(id) {
+        "es-de" -> "ES-DE/downloaded_media";"neostation-personal" -> "Neostation 2/media";"neostation" -> "Neostation/media"
+        "launchbox" -> "LaunchBox";"retroarch" -> "RetroArch/thumbnails";else -> ""
+    }
     private var source=0
     private var move=false
     private var importSystem:SystemSpec?=null
     private var tree:Uri?=null
     private var plan:MediaImportPlan.Plan?=null
     private var busy=false
-    private var message="Choose the source frontend and its media folder, then preview the transfer."
+    private var message="Choose the other frontend and its media folder, then preview the transfer."
     private lateinit var status:TextView
     private val controls=mutableListOf<Button>()
     private var selectedControl="source"
@@ -108,16 +116,13 @@ internal class MediaTransferPanel(
         val density=activity.resources.displayMetrics.density
         val body=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL;setPadding((24*density).toInt(),(12*density).toInt(),(24*density).toInt(),(20*density).toInt());setBackgroundColor(OrbitPalette.window) }
         body.addView(label("Media transfer",26f))
-        body.addView(button("source","Source: ${sources[source].second}") {
-            source=(source+1)%sources.size;prefs.edit().putString("source",sources[source].first).apply()
-            tree=prefs.getString(sources[source].first,null)?.let(Uri::parse);plan=null;message="Select a folder and preview the transfer.";render()
-        })
+        body.addView(button("source","Source: ${sources[source].second}") { chooseSource() })
         body.addView(button("scope","Systems: ${importSystem?.title ?: "All systems"}") { chooseImportSystem() })
-        body.addView(button("mode",if(move) "Mode: Move to Orbit" else "Mode: Copy to Orbit") { move=!move;plan=null;message="Preview again to check this transfer mode.";render() })
-        body.addView(label(if(move) "Move removes only matched source files after their Orbit copies and records are verified. Unmatched files stay in place."
+        body.addView(button("mode",if(move) "Mode: Move to Retro Cove" else "Mode: Copy to Retro Cove") { move=!move;plan=null;message="Preview again to check this transfer mode.";render() })
+        body.addView(label(if(move) "Move removes only matched source files after their Retro Cove copies and records are verified. Unmatched files stay in place."
             else "Copy keeps all original media in the source frontend's folder.",15f))
         body.addView(button("folder",if(tree==null)"Choose source media folder" else "Change source media folder") {
-            val defaultFolder=when(sources[source].first) { "es-de" -> "ES-DE/downloaded_media";"neostation-personal" -> "Neostation 2/media";else -> "Neostation/media" }
+            val defaultFolder=defaultFolder(sources[source].first)
             val initial=tree?.takeIf { saved -> runCatching {
                 val document=android.provider.DocumentsContract.buildDocumentUriUsingTree(saved,android.provider.DocumentsContract.getTreeDocumentId(saved))
                 contentResolver.query(document,arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID),null,null,null)?.use { it.moveToFirst() }==true
@@ -126,7 +131,8 @@ internal class MediaTransferPanel(
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
         })
         body.addView(label(tree?.let { runCatching { android.provider.DocumentsContract.getTreeDocumentId(it) }.getOrDefault(it.toString()) } ?: "Select the frontend's data folder, media folder or a system's media folder.",14f))
-        body.addView(label("Destination: ${UserDataStore.location(activity)}/media\nGames must already be scanned in Orbit. Existing artwork is kept; imported files fill gaps.",14f))
+        body.addView(label("Reads ES-DE, NeoStation, LaunchBox, Pegasus, RetroArch, Batocera, RetroPie and Skraper artwork, or any folder sorted by system and artwork type.",14f))
+        body.addView(label("Destination: ${UserDataStore.location(activity)}/media\nGames must already be scanned in Retro Cove. Existing artwork is kept; imported files fill gaps.",14f))
         status=label(message,16f);body.addView(status)
         val preview=plan
         if(preview!=null) {
@@ -180,6 +186,15 @@ internal class MediaTransferPanel(
         view.addView(viewport)
         initialFocus = controls.firstOrNull()
         initialFocus?.requestFocus()
+    }
+    private fun chooseSource() {
+        showChoices("Import artwork from", sources.mapIndexed { index, (id, name) ->
+            (if (index == source) "✓  $name" else name) to {
+                source = index; prefs.edit().putString("source", id).apply()
+                tree = prefs.getString(id, null)?.let(Uri::parse); plan = null
+                message = "Select a folder and preview the transfer."; selectedControl = "source"; render()
+            }
+        })
     }
     private fun chooseImportSystem() {
         fun show(choices:List<SystemSpec>) {
@@ -270,7 +285,7 @@ internal class MediaTransferPanel(
             if(flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION!=0)
                 contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             else contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            require(!UserDataStore.overlapsUserData(activity,uri)) { "Choose the source frontend's folder, outside Orbit's user data." }
+            require(!UserDataStore.overlapsUserData(activity,uri)) { "Choose the other frontend's folder, outside Retro Cove's user data." }
             tree=uri;plan=null;prefs.edit().putString(sources[source].first,uri.toString()).apply()
             message="Folder selected. Preview to match media to your scanned games.";render()
         }.onFailure { error(it.message ?: "Could not select folder") }

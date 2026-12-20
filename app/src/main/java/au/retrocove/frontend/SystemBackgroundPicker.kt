@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.AlertDialog
 import android.graphics.BitmapFactory
@@ -19,7 +19,7 @@ internal class SystemBackgroundPicker(private val activity: MainActivity, privat
     }
 
     fun show() {
-        choices("System background source", listOf("Orbit defaults · Curated system heroes", "ScreenScraper", "NeoAssets packs", "Iconic", "Art Book Next")) { index ->
+        choices("System background source", listOf("Retro Cove defaults · Curated system heroes", "ScreenScraper", "NeoAssets packs", "Iconic", "Art Book Next")) { index ->
             when (index) {
                 0 -> preview(SystemBackgroundSources.defaults())
                 1 -> selected(null)

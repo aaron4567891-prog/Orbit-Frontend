@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.Activity
 import android.app.role.RoleManager
@@ -19,6 +19,19 @@ internal object HomeRole {
         if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME)) return roles.isRoleHeld(RoleManager.ROLE_HOME)
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         return context.packageManager.resolveActivity(home, 0)?.activityInfo?.packageName == context.packageName
+    }
+
+    /** Whether the player made Orbit their home app (it holds Android's home role). */
+    fun holdsRole(context: Context): Boolean {
+        val roles = context.getSystemService(RoleManager::class.java) ?: return false
+        return roles.isRoleAvailable(RoleManager.ROLE_HOME) && roles.isRoleHeld(RoleManager.ROLE_HOME)
+    }
+
+    /** Whether the Home button opens Orbit straight away, rather than Android's box asking which home app to use. */
+    fun homeOpensOrbit(context: Context): Boolean {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return context.packageManager.resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName == context.packageName
     }
 
     /** Shows Android's "set as home app" dialog, or the Home settings page where that is not available. */

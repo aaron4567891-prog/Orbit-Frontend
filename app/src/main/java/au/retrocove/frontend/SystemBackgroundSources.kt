@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import org.json.JSONObject
 
@@ -9,7 +9,7 @@ internal object SystemBackgroundSources {
         fun preview(systems: List<String>): String? = (systems + listOf("psx", "snes", "gba", "n64"))
             .firstNotNullOfOrNull(::image) ?: images.values.firstOrNull()
     }
-    fun defaults() = Pack("Orbit defaults · Curated system heroes", "SteamGridDB artists and credited fallback artists",
+    fun defaults() = Pack("Retro Cove defaults · Curated system heroes", "SteamGridDB artists and credited fallback artists",
         "https://www.steamgriddb.com", systems.associate { it.id to SystemDefaultBackgrounds.key(it.id) }, bundled=true)
     data class Style(val name: String, val directory: String)
     data class ThemeSource(val name: String, val author: String, val repository: String, val styles: List<Style>) {

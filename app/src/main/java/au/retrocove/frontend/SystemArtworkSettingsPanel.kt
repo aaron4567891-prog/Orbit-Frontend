@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.graphics.Color
 import android.graphics.Rect
@@ -182,8 +182,10 @@ class SystemArtworkSettingsPanel(
             }
         })
         val expectedRevision=menu.revision
+        // Shown only as a preview beside Ember's list, the list keeps the selection until A opens the page.
+        val preview=menu.previewOnly
         val initial=controls.firstOrNull { it.first==selectedKey }?.second ?: controls.first().second
-        initial.post { if(menu.dialog.isShowing && menu.revision==expectedRevision) {
+        initial.post { if(!preview && menu.dialog.isShowing && menu.revision==expectedRevision) {
             initial.requestFocus();viewport.scrollTo(0,scrollY)
         } }
     }

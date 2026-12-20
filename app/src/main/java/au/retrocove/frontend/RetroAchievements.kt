@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.content.Context
 import okhttp3.HttpUrl.Companion.toHttpUrl

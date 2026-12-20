@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 /** File identities passed to emulator shortcut launchers must survive URI encoding and subfolders. */
 object RomLaunchUris {

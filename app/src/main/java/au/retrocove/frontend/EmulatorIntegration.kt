@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 /** Future emulator adapters declare capabilities rather than assuming Android can move apps. */
 enum class ScreenTransferCapability { LIVE_TRANSFER, RELAUNCH_REQUIRED, UNSUPPORTED }

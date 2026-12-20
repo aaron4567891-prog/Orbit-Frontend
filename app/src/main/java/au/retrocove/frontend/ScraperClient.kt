@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.content.Context
 import android.net.Uri
@@ -18,7 +18,7 @@ class ScraperClient(private val context: Context, val provider: String) {
     private fun required(key: String) = credential(key).also { require(it.isNotBlank()) { "Configure $provider credentials first." } }
     private fun query(base: String, values: Map<String, String>) = Uri.parse(base).buildUpon().apply { values.forEach { (k,v) -> appendQueryParameter(k,v) } }.build().toString()
     private fun ss(endpoint: String, values: Map<String, String> = emptyMap()): JSONObject = json(query("https://api.screenscraper.fr/api2/$endpoint.php", mapOf(
-        "devid" to required("developerId"), "devpassword" to required("developerPassword"), "softname" to "Orbit", "output" to "json",
+        "devid" to required("developerId"), "devpassword" to required("developerPassword"), "softname" to "RetroCove", "output" to "json",
         "ssid" to credential("username"), "sspassword" to credential("password")
     ) + values)).getJSONObject("response").also { response ->
         val reported = screenScraperAllowance(response)
@@ -61,7 +61,7 @@ class ScraperClient(private val context: Context, val provider: String) {
     private fun downloadBytes(url:String,maxMegabytes:Int=128):ByteArray {
         val parsed = Uri.parse(url)
         require(parsed.scheme == "https") { "Only secure media URLs are supported." }
-        val request=okhttp3.Request.Builder().url(url).header("User-Agent","Orbit/0.1")
+        val request=okhttp3.Request.Builder().url(url).header("User-Agent","RetroCove/0.1")
         if(parsed.host=="www.steamgriddb.com")request.header("Authorization","Bearer ${required("apiKey")}")
         if(Thread.currentThread().isInterrupted)throw InterruptedException()
         ScraperHttp.client.newCall(request.build()).execute().use { response ->

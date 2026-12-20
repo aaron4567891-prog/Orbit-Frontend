@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.Activity
 import java.util.concurrent.CancellationException
@@ -17,6 +17,11 @@ internal class RomLibraryScan(
         private set
     var details = emptyList<String>()
         private set
+    /** How far the scan is: folders done out of [total], or 0 of 0 while the folders are still being found. */
+    var done = 0
+        private set
+    var total = 0
+        private set
     var onUpdate: (() -> Unit)? = null
     val cancelling get() = cancellation?.get() == true
 
@@ -30,7 +35,7 @@ internal class RomLibraryScan(
         if (busy) return
         val cancelled = AtomicBoolean(false)
         cancellation = cancelled
-        details = emptyList()
+        details = emptyList(); done = 0; total = 0
         status = "Finding system folders…"
         onUpdate?.invoke()
         worker.execute {
@@ -41,10 +46,10 @@ internal class RomLibraryScan(
                     count += report.games.size
                     summaries.add("${spec.title}: ${report.games.size} games")
                     activity.runOnUiThread { if (!activity.isDestroyed) scanned(spec, report) }
-                }) { message, _, _ ->
+                }) { message, finished, all ->
                     activity.runOnUiThread {
                         if (!activity.isDestroyed && cancellation === cancelled && !cancelled.get()) {
-                            status = message
+                            status = message; done = finished; total = all
                             onUpdate?.invoke()
                         }
                     }

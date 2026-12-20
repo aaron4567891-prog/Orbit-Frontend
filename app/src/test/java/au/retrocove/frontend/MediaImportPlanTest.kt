@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import org.junit.Assert.*
 import org.junit.Test
@@ -57,6 +57,58 @@ class MediaImportPlanTest {
         ),listOf(psx,steam),mapOf("psx" to listOf(RomRecord("Game","one","Game.cue"),RomRecord("Game","two","Game.chd"))))
         assertTrue(plan.matches.isEmpty());assertEquals(1,plan.ambiguous);assertEquals(2,plan.unmatched);assertEquals(1,plan.unsupported)
     }
+    private val snes=SystemSpec("snes","Super Nintendo","SN","",setOf("sfc","smc"))
+    private val genesis=SystemSpec("genesis","Sega Genesis","GEN","",setOf("md","bin"))
+    private val megadrive=SystemSpec("megadrive","Sega Mega Drive","MD","",setOf("md","bin"))
+    private val world=mapOf("snes" to listOf(RomRecord("Super Mario World (USA)","smw","Super Mario World (USA).sfc")),
+        "megadrive" to listOf(RomRecord("Sonic The Hedgehog (USA, Europe)","sonic","Sonic The Hedgehog (USA, Europe).md")))
+
+    @Test fun readsLaunchBoxPlatformNamesNumberedFilesAndVideosBelowTheirFolder() {
+        val plan=MediaImportPlan.create(listOf(
+            MediaImportPlan.Source("box",listOf("LaunchBox","Images","Super Nintendo Entertainment System","Box - Front","North America","Super Mario World-01.png")),
+            MediaImportPlan.Source("logo",listOf("LaunchBox","Images","Super Nintendo Entertainment System","Clear Logo","Super Mario World-01.png")),
+            MediaImportPlan.Source("clip",listOf("LaunchBox","Videos","Super Nintendo Entertainment System","Super Mario World-01.mp4")),
+            MediaImportPlan.Source("sega",listOf("LaunchBox","Images","Sega Genesis","Screenshot - Gameplay","Sonic The Hedgehog-01.jpg"))
+        ),listOf(snes,genesis,megadrive),world)
+        assertEquals(mapOf("box" to "covers","logo" to "marquees","clip" to "videos","sega" to "screenshots"),
+            plan.matches.associate { it.source.uri to it.kind.folder })
+        // Sega Genesis artwork reaches the Mega Drive library when that is where the ROMs are.
+        assertEquals("megadrive",plan.matches.single { it.source.uri=="sega" }.system.id)
+    }
+
+    @Test fun readsRetroArchThumbnailsSkraperFoldersAndSuffixes() {
+        val plan=MediaImportPlan.create(listOf(
+            MediaImportPlan.Source("ra",listOf("thumbnails","Nintendo - Super Nintendo Entertainment System","Named_Boxarts","Super Mario World (USA).png")),
+            MediaImportPlan.Source("ra-md",listOf("thumbnails","Sega - Mega Drive - Genesis","Named_Snaps","Sonic The Hedgehog (USA, Europe).png")),
+            MediaImportPlan.Source("skraper",listOf("roms","snes","media","box2dfront","Super Mario World (USA).png")),
+            MediaImportPlan.Source("wheel",listOf("roms","snes","media","wheel","Super Mario World (USA).png")),
+            MediaImportPlan.Source("suffix",listOf("roms","snes","images","Super Mario World (USA)-marquee.png")),
+            MediaImportPlan.Source("video",listOf("roms","snes","videos","Super Mario World (USA)-video.mp4"))
+        ),listOf(snes,megadrive),world)
+        assertEquals(mapOf("ra" to "covers","ra-md" to "screenshots","skraper" to "covers","wheel" to "marquees","suffix" to "marquees","video" to "videos"),
+            plan.matches.associate { it.source.uri to it.kind.folder })
+        assertEquals(0,plan.unmatched)
+    }
+
+    @Test fun readsPegasusGameFoldersAndLeavesOtherFilesAlone() {
+        val plan=MediaImportPlan.create(listOf(
+            MediaImportPlan.Source("front",listOf("snes","media","Super Mario World","boxFront.png")),
+            MediaImportPlan.Source("logo",listOf("snes","media","Super Mario World","logo.png")),
+            MediaImportPlan.Source("text",listOf("snes","metadata.pegasus.txt")),
+            MediaImportPlan.Source("spider",listOf("snes","covers","Spider-Man.png"))
+        ),listOf(snes),world)
+        assertEquals(mapOf("front" to "covers","logo" to "marquees"),plan.matches.associate { it.source.uri to it.kind.folder })
+        assertEquals(1,plan.unsupported)
+        // A dash in a game's own name is not taken for a suffix.
+        assertEquals(1,plan.unmatched)
+    }
+
+    @Test fun plainTitlesNeedOneTaggedRomToMatch() {
+        val both=mapOf("snes" to listOf(RomRecord("Game (USA)","usa","Game (USA).sfc"),RomRecord("Game (Europe)","eu","Game (Europe).sfc")))
+        val plan=MediaImportPlan.create(listOf(MediaImportPlan.Source("a",listOf("snes","covers","Game.png"))),listOf(snes),both)
+        assertTrue(plan.matches.isEmpty());assertEquals(1,plan.ambiguous)
+    }
+
     @Test fun acceptsSystemFolderRootsRomExtensionsAndAliasNames() {
         val gba=SystemSpec("gba","Game Boy Advance","GBA","",setOf("gba"))
         val files=listOf(MediaImportPlan.Source("a",listOf("Game Boy Advance","videos","Game.gba.mp4")),

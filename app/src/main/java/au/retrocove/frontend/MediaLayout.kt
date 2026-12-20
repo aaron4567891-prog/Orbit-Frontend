@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 /** Human-readable filenames; retain ROM region/disc suffixes to avoid merging games. */
 object MediaLayout {

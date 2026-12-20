@@ -1,6 +1,6 @@
-# Orbit — Android frontend 0.1
+# Retro Cove — Android frontend 0.1
 
-**Orbit** is a native Android frontend, written in Kotlin, built for the AYN Thor and other dual-screen handhelds. It turns your ROM folders into a controller-friendly library: systems and games on one screen, with hero art, box art and video previews on the other.
+**Retro Cove** is a native Android frontend, written in Kotlin, built for the AYN Thor and other dual-screen handhelds. It turns your ROM folders into a controller-friendly library: systems and games on one screen, with hero art, box art and video previews on the other.
 
 - **Dual-screen by design:** keep the library on the top or bottom screen, swap screens at any time, and choose which screen each system or game launches on.
 - **195 systems:** a catalogue built from the ES-DE Android configuration, with Cocoon-compatible launch profiles for 119 of them. You supply your own ROMs and emulators.
@@ -9,7 +9,7 @@
 - **Artwork:** scrape from providers like ScreenScraper, search for artwork in-app, or import media from NeoStation and ES-DE.
 - **Your data stays yours:** settings, media and profiles live in a user data folder you choose.
 
-Orbit doesn't include any games or emulators. Console artwork is credited in `app/src/main/assets/system-artwork/ARTWORK-CREDITS.md`.
+Retro Cove doesn't include any games or emulators. Console artwork is credited in `app/src/main/assets/system-artwork/ARTWORK-CREDITS.md`.
 
 ## System catalogue
 
@@ -17,9 +17,9 @@ The system catalogue contains all 195 entries in the ES-DE Android configuration
 
 ## Media transfer
 
-Settings → Media → Media transfer imports artwork from NeoStation, NeoStation Personal, or ES-DE. Select the frontend's data folder, its `media`/`downloaded_media` folder, or one system's media folder. The personal build's short system names (including `2600`, `32x`, `dc`, `gg`, and `vita`) are mapped to Orbit's system IDs.
+Settings → Media → Media transfer imports artwork from NeoStation, NeoStation Personal, or ES-DE. Select the frontend's data folder, its `media`/`downloaded_media` folder, or one system's media folder. The personal build's short system names (including `2600`, `32x`, `dc`, `gg`, and `vita`) are mapped to Retro Cove's system IDs.
 
-Preview matches media against games already scanned in Orbit. Filename case and punctuation are normalized; ambiguous names, unsupported files and media for unscanned games are skipped. Copy keeps the originals. Move streams each file into Orbit, checks its SHA-256, saves and verifies a new immutable media record, then rechecks the source before removing that source file. Existing Orbit artwork and source folders are preserved. Cancellation keeps completed imports and never removes an unverified source. Imported media follows `media/<system>/<type>/<game filename>.<format>` and is available to the game list, themes and companion display. New records are stored separately under `media-index`; previous game-folder records and artwork remain readable. A different existing file with the same destination name is kept and reported as a conflict. Large videos are streamed through temporary storage rather than loaded into memory.
+Preview matches media against games already scanned in Retro Cove. Filename case and punctuation are normalized; ambiguous names, unsupported files and media for unscanned games are skipped. Copy keeps the originals. Move streams each file into Retro Cove, checks its SHA-256, saves and verifies a new immutable media record, then rechecks the source before removing that source file. Existing Retro Cove artwork and source folders are preserved. Cancellation keeps completed imports and never removes an unverified source. Imported media follows `media/<system>/<type>/<game filename>.<format>` and is available to the game list, themes and companion display. New records are stored separately under `media-index`; previous game-folder records and artwork remain readable. A different existing file with the same destination name is kept and reported as a conflict. Large videos are streamed through temporary storage rather than loaded into memory.
 
 ## Build and install
 
@@ -44,7 +44,7 @@ B/Back returns through the pages you opened, preserving the game-list selection 
 Within Settings, B first returns from an option to its sidebar, then returns to the previous page.
 ROM folders & scanner is under General; the separate Game library category has been removed.
 Settings → General contains default emulator selection, system JSON import and profile reloading.
-Android's navigation bar stays hidden in Orbit on both displays; there is no visibility toggle.
+Android's navigation bar stays hidden in Retro Cove on both displays; there is no visibility toggle.
 
 ## Multiple ROM folders and bulk scanner
 
@@ -54,7 +54,7 @@ Discovery recursively finds system subfolders (`psx`, `snes`, `gba`, etc.), incl
 
 Scan all games discovers saved global roots and refreshes all assigned systems. Progress, cancellation and results are shown; inaccessible paths are reported while other folders continue. Completed per-system indexes are stored in `library/<system>.json` in the selected user data folder. Browsing uses saved indexes while folder lists match; Rescan refreshes changed files. Cancelled in-progress scans do not overwrite that system's previous index; previously completed systems remain saved. No ROMs are moved or modified. Index counts represent matching files, not grouped multi-disc games, and archive contents are not inspected.
 
-ROM folder selection retains the read/write access actually offered by Android. Emulator launches share the selected ROM collection tree temporarily as well as the ROM URI so companion saves, patches and settings can be accessed. Write access is passed only when Orbit holds it. Older read-only-persisted selections are upgraded only if Android still records a write grant offered by the original picker; otherwise reselect the ROM folder or configure a separate writable save folder in the emulator. JSON launch arguments are unchanged.
+ROM folder selection retains the read/write access actually offered by Android. Emulator launches share the selected ROM collection tree temporarily as well as the ROM URI so companion saves, patches and settings can be accessed. Write access is passed only when Retro Cove holds it. Older read-only-persisted selections are upgraded only if Android still records a write grant offered by the original picker; otherwise reselect the ROM folder or configure a separate writable save folder in the emulator. JSON launch arguments are unchanged.
 
 ## Android apps
 
@@ -64,7 +64,7 @@ Use D-pad and A to open an app, B to return to the library, and Home to return t
 
 ## User data folder
 
-Use User data → Change user data folder. Android's folder picker grants persistent read/write access. Orbit uses the chosen folder directly and copies and verifies its frontend data before switching. No extra Orbit subfolder is created. Existing files are retained in the old folder. No unrelated destination files are overwritten. Folder operations run off the UI thread.
+Use User data → Change user data folder. Android's folder picker grants persistent read/write access. Retro Cove uses the chosen folder directly and copies and verifies its frontend data before switching. No extra Retro Cove subfolder is created. Existing files are retained in the old folder. No unrelated destination files are overwritten. Folder operations run off the UI thread.
 
 The data folder holds `settings.json` (ROM folder references, emulator assignments, display preferences), a settings backup after edits, and editable `systems/*.json`. Legacy preferences are imported on the first run of this version. Future files below this root are copied as well. ROMs, external emulator BIOS/configuration and game saves are not relocated. Android URI grants and a small settings recovery copy remain in private app storage. If access is lost, cached settings remain readable and the frontend displays an access error; choosing a new folder recovers the cached settings and bundled profiles. Inaccessible custom files cannot be copied. Settings are loaded on app startup; use User data → System profiles → Reload after editing JSON. Only the systems folder is used for profile files; the old emulators folder has been retired.
 
@@ -83,7 +83,7 @@ The session is explicitly a last-launch record, not live emulator monitoring. Th
 ## Device acceptance checklist
 
 - Install and cold launch; navigate all system cards and actions using the Thor controller.
-- Pick a real ROM folder, including a subfolder; verify game names and count. Restart Orbit and rescan to verify persisted permission.
+- Pick a real ROM folder, including a subfolder; verify game names and count. Restart Retro Cove and rescan to verify persisted permission.
 - Revoke folder access and confirm choosing the folder again restores scanning.
 - Launch a legal test ROM in a known ACTION_VIEW-compatible emulator; verify it can read the URI.
 - Verify both display IDs, launch gameplay on each, and check library/companion visibility and controller focus on actual Thor firmware.
@@ -91,9 +91,9 @@ The session is explicitly a last-launch record, not live emulator monitoring. Th
 
 Physical Thor testing is required before claiming dual-screen compatibility.
 
-## Native Orbit themes
+## Native themes
 
-Settings → Customisation → Themes opens the full theme gallery with Orbit, Orbit Midnight and Orbit Mono,
+Settings → Customisation → Themes opens the full theme gallery with Ember, Midnight, Slate and 3DS,
 including system and game-list previews. B returns to Customisation after closing theme details.
 Midnight is the default: dark blue, large original console illustrations, a wider media area
 and matching cached artwork on the companion display. All 195 catalogue systems have standalone
@@ -106,8 +106,8 @@ Existing video and scraped-media settings apply.
 `systemLayout` (`artwork` or `cards`) and `gameListFraction` (0.3–0.7), then choose
 **Reload** and apply it. Built-in definitions are in `app/src/main/assets/themes/native`.
 The format is identified by `"format": "orbit-native"` and `"version": 1`.
-Open a custom theme's details and choose **Delete theme** to remove it. Built-in Orbit,
-Midnight and Mono are protected. Deleting an active custom theme falls back to Midnight.
+Open a custom theme's details and choose **Delete theme** to remove it. Built-in themes
+are protected. Deleting an active custom theme falls back to Midnight.
 
 Settings → **Customisation** offers background and hero images for the active theme.
 **Artwork theme** is a read-only display of the active theme; change themes in the **Themes** gallery.

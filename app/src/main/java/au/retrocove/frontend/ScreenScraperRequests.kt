@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 /** One account budget shared by searches, game metadata and artwork downloads. */
 object ScreenScraperRequests {

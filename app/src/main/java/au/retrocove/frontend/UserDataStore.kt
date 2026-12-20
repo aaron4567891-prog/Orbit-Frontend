@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.content.Context
 import android.net.Uri
@@ -20,11 +20,13 @@ object UserDataStore {
         "physicalmedia" -> listOf("physicalmedia","discs")
         else -> listOf(type)
     }
-    @Synchronized fun mediaTypeFolder(context:Context,system:String,type:String,sourcePath:List<String> = emptyList()):String {
+    /**
+     * The folder a system's artwork of one type goes in: the one already there (covers, box2d or boxart), else the
+     * standard name. Imported artwork lands beside scraped artwork whatever the other frontend called its folders.
+     */
+    @Synchronized fun mediaTypeFolder(context:Context,system:String,type:String):String {
         initialize(context)
-        val aliases=mediaAliases(type)
-        return aliases.firstOrNull { resolveMediaFolder(listOf("media",system,it))!=null }
-            ?: sourcePath.dropLast(1).asReversed().firstOrNull { it in aliases } ?: type
+        return mediaAliases(type).firstOrNull { resolveMediaFolder(listOf("media",system,it))!=null } ?: type
     }
     private fun mediaFolder(context:Context,group:String):DataFolder {
         initialize(context);check(accessError==null) { accessError!! }
@@ -317,6 +319,8 @@ object UserDataStore {
         require(parts.all(MediaLayout::validPart))
         return resolveMediaFolder(listOf("media")+parts.dropLast(1))?.fileUri(parts.last())
     }
+    /** Whether the settings have been read from the data folder yet (straight after a reboot they may not be). */
+    val settingsLoaded get() = state != null && accessError == null
     fun cachedInt(key:String,fallback:Int):Int = state?.optJSONObject("settings")?.optInt(key,fallback) ?: fallback
     fun cachedString(section:String,key:String):String? = state?.optJSONObject(section)?.optString(key)?.takeIf { it.isNotBlank() }
     fun int(context: Context, key: String, fallback: Int): Int {
@@ -393,7 +397,7 @@ object UserDataStore {
     }
     @Synchronized fun deleteNativeTheme(context:Context,id:String) {
         initialize(context);check(accessError==null) { accessError!! }
-        require(id.matches(Regex("[a-z0-9][a-z0-9-]{0,79}")) && !OrbitThemes.isBuiltIn(id)) { "Built-in Orbit themes cannot be deleted" }
+        require(id.matches(Regex("[a-z0-9][a-z0-9-]{0,79}")) && !OrbitThemes.isBuiltIn(id)) { "Built-in themes cannot be deleted" }
         val folder=root!!.directory("themes",false)?.directory("native",false) ?: error("Theme folder is missing")
         val source=folder.read("$id.json") ?: error("Theme file is missing")
         require(OrbitThemes.parse(source.toString(Charsets.UTF_8)).id==id) { "Theme file does not match this theme" }
@@ -449,6 +453,25 @@ object UserDataStore {
         if(state==null || accessError!=null)initialize(context)
         return bootstrap(context).getString("uri", null) ?: "Internal app storage"
     }
+    /** Whether [uri] already holds user data (a settings.json), from an earlier install of Retro Cove or Orbit. */
+    fun holdsUserData(context: Context, uri: Uri): Boolean =
+        runCatching { TreeFolder(context.applicationContext, uri).read("settings.json") != null }.getOrDefault(false)
+
+    /**
+     * Uses a folder that already holds user data, as it is: settings, themes, artwork and library lists all come from
+     * it. The current data is left where it was. Folder access the old install had (ROM folders) must be granted again.
+     */
+    @Synchronized fun adopt(context: Context, uri: Uri): String {
+        val folder = TreeFolder(context.applicationContext, uri)
+        val bytes = folder.read("settings.json") ?: error("This folder has no settings.json. Choose the folder your earlier install used, such as Orbit.")
+        val adopted = parseSettings(bytes)
+        seedProfiles(context, folder)
+        check(bootstrap(context).edit().putString("uri", uri.toString()).commit()) { "Could not save folder selection" }
+        root = folder; state = adopted; accessError = null; mediaRecordCache.clear(); mediaDirectories.evictAll()
+        EmulatorProfileRepository.invalidate()
+        recovery(context).writeBytes(bytes)
+        return Docs.getTreeDocumentId(uri).substringAfterLast('/').substringAfterLast(':')
+    }
     /** Use the chosen folder directly, verify copied files, then commit the new root. */
     @Synchronized fun migrate(context: Context, parentUri: Uri): String {
         initialize(context)
@@ -459,7 +482,7 @@ object UserDataStore {
         val currentId=current?.let { if(Docs.isDocumentUri(context,it.uri))Docs.getDocumentId(it.uri) else Docs.getTreeDocumentId(it.uri) }
         val selectedId=Docs.getTreeDocumentId(parentUri)
         if(current?.uri?.authority==parentUri.authority && currentId==selectedId)return name
-        check(destination.read("settings.json")==null) { "This folder already contains Orbit data. Select an empty folder to avoid overwriting it." }
+        check(destination.read("settings.json")==null) { "This folder already has Retro Cove data in it. Choose an empty folder, or use it as your existing folder in setup." }
         if (accessError == null) copy(root!!, destination, destination as TreeFolder)
         else seedProfiles(context, destination) // Recover cached settings when the old folder is inaccessible.
         val bytes = state!!.toString(2).toByteArray()

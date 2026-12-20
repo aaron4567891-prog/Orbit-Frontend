@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -225,7 +225,7 @@ internal class ArtworkSearchClient(private val context: Context) {
     }
 
     private fun read(url: HttpUrl, limit: Int, key: String? = null, timeout: Long = 12, missingAllowed: Boolean = false): ByteArray {
-        val request = Request.Builder().url(url).header("User-Agent", "OrbitAndroidFrontend/0.1 (interactive artwork search)")
+        val request = Request.Builder().url(url).header("User-Agent", "RetroCove/0.1 (interactive artwork search)")
         if (key != null && url.host == "www.steamgriddb.com") request.header("Authorization", "Bearer $key")
         val call = synchronized(this) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()

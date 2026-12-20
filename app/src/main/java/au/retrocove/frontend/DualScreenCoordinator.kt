@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.Activity
 import android.content.Context
@@ -191,7 +191,7 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
         handler.post {
             val host = mainHost.get()?.takeIf { it in hosts && !it.isFinishing && !it.isDestroyed } ?: return@post
             runCatching {
-                host.startActivity(Intent(host.intent).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                host.startActivity(Intent(host.intent).putExtra(QUIET_RETURN,true).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION),
                     android.app.ActivityOptions.makeCustomAnimation(host,0,0).setLaunchDisplayId(host.windowManager.defaultDisplay.displayId).toBundle())
                 host.overridePendingTransition(0,0)
             }
@@ -208,7 +208,7 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 DualScreenManager(caller).options(display))
         }.onFailure {
-            android.widget.Toast.makeText(caller,"Could not open Orbit: ${it.message}",android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(caller,"Could not open Retro Cove: ${it.message}",android.widget.Toast.LENGTH_LONG).show()
         }
     }
     private fun assignRoles(source:MainActivity,target:MainActivity) {
@@ -223,7 +223,7 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
         val source=mainHost.get()?.takeIf { it.canPlaceLibrary() && !it.showingCompanion && !it.isFinishing && !it.isDestroyed }
         val target=panel.get()?.takeIf { it.showingCompanion && !it.isFinishing && !it.isDestroyed }
         if(source==null || target==null) {
-            android.widget.Toast.makeText(caller,"Both Orbit screens need to be open before swapping.",android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(caller,"Both Retro Cove screens need to be open before swapping.",android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         val sourceRoot=source.findViewById<android.view.ViewGroup>(android.R.id.content)
@@ -246,13 +246,18 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
         if (panel.get() === activity) panel.clear()
         launching = false; schedule()
     }
+    /** Until this (uptime) time the other screen is not opened: it would stutter the opening animation. */
+    private var holdPanelUntil = 0L
+    internal fun holdPanel(until: Long) { holdPanelUntil = until; schedule() }
     private fun schedule() {
         handler.removeCallbacks(reconcile)
-        if (hosts.isNotEmpty()) handler.postDelayed(reconcile, 200)
+        val wait = maxOf(200L, holdPanelUntil - android.os.SystemClock.uptimeMillis())
+        if (hosts.isNotEmpty()) handler.postDelayed(reconcile, wait)
     }
     private fun ensurePanel() {
         if(exiting)return
         if(swapping)return
+        if(android.os.SystemClock.uptimeMillis() < holdPanelUntil) { schedule(); return }
         val host = mainHost.get()?.takeIf { !it.showingCompanion && !it.isFinishing && !it.isDestroyed } ?: return
         val hostDisplay=host.windowManager.defaultDisplay.displayId
         val all=DualScreenManager(host).displays()

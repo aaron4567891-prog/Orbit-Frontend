@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
@@ -15,8 +15,17 @@ class BackToOrbitService:AccessibilityService() {
     private var selectHeld=false
     /** After Select + Y, Orbit is in front when Select is let go, and Select alone opens its system settings. */
     private var keepSelectRelease=false
-    override fun onAccessibilityEvent(event:AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event:AccessibilityEvent?) {
+        if(event?.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.packageName=="android" &&
+            event.className?.contains("Resolver")==true)homeChooser.check()
+    }
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        // After a restart the chooser can be up before this service starts.
+        homeChooser.check()
+    }
     override fun onInterrupt() { captured.clear(); selectHeld=false; keepSelectRelease=false }
+    private val homeChooser=HomeChooserAnswer(this)
     override fun onKeyEvent(event:KeyEvent):Boolean {
         if(selectShortcut(event))return true
         if(event.keyCode !in listOf(KeyEvent.KEYCODE_BACK,KeyEvent.KEYCODE_BUTTON_B))return false

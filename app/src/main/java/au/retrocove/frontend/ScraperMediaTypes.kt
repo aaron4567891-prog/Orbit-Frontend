@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 /** Media categories shared by the scrapers. */
 object ScraperMediaTypes {

@@ -4,15 +4,30 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 val scraperSecrets = Properties().apply {
     rootProject.file("screenscraper-local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
+// The release signing key's location and password: kept out of git, in keystore.properties beside this project.
+val releaseSigning = Properties().apply {
+    rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
 fun quotedBuildValue(key: String): String = "\"" + scraperSecrets.getProperty(key, "")
     .replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\""
 android {
-    namespace = "au.orbit.frontend"
+    namespace = "au.retrocove.frontend"
     compileSdk = 36
     defaultConfig {
-        applicationId = "au.orbit.frontend"; minSdk = 29; targetSdk = 36; versionCode = 1; versionName = "0.1"
+        applicationId = "au.retrocove.frontend"; minSdk = 29; targetSdk = 36; versionCode = 1; versionName = "0.1"
         buildConfigField("String", "SCREENSCRAPER_DEV_ID", quotedBuildValue("DEV_ID"))
         buildConfigField("String", "SCREENSCRAPER_DEV_PASSWORD", quotedBuildValue("DEV_PASSWORD"))
+    }
+    signingConfigs {
+        if (releaseSigning.getProperty("storeFile") != null) create("release") {
+            storeFile = file(releaseSigning.getProperty("storeFile"))
+            storePassword = releaseSigning.getProperty("storePassword")
+            keyAlias = releaseSigning.getProperty("keyAlias")
+            keyPassword = releaseSigning.getProperty("keyPassword")
+        }
+    }
+    buildTypes {
+        getByName("release") { signingConfigs.findByName("release")?.let { signingConfig = it } }
     }
     buildFeatures { buildConfig = true }
     // ES-DE themes keep their artwork/fonts/XML in _inc; Android's default asset filter skips it.

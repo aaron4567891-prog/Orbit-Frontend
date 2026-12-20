@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.content.Context
 import org.json.JSONObject
@@ -99,7 +99,7 @@ object OrbitThemes {
     }
     internal val removableArtwork=setOf("hero/top","hero/bottom","logo")
     private fun hex(color:Int)="#"+Integer.toHexString(color).takeLast(6).padStart(6,'0')
-    private val fallback=Theme("midnight","Orbit Midnight","Deep blue, original console illustrations and a spacious game media view. Designed for Orbit's two screens.",
+    private val fallback=Theme("midnight","Midnight","Deep blue, original console illustrations and a spacious game media view. Designed for dual-screen handhelds.",
         0xff081a32.toInt(),0xff102c4b.toInt(),0xff1679da.toInt(),0xfff4f8ff.toInt(),0xff9bb6d3.toInt(),"artwork",0.44f)
     @Volatile private var themes=listOf(fallback)
     /** The themes as designed, before Ember's chosen colours are laid over them. */
@@ -118,7 +118,7 @@ object OrbitThemes {
         ?: themes.firstOrNull { it.id=="midnight" } ?: fallback
     fun parse(source:String):Theme {
         val json=JSONObject(source)
-        require(json.getString("format")=="orbit-native" && json.getInt("version")==1) { "Unsupported Orbit theme format" }
+        require(json.getString("format")=="orbit-native" && json.getInt("version")==1) { "Unsupported Retro Cove theme format" }
         val id=json.getString("id");require(id.matches(Regex("[a-z0-9][a-z0-9-]{0,79}"))) { "Invalid theme ID" }
         val name=json.getString("name").trim();require(name.isNotEmpty() && name.length<=60) { "Theme name must contain 1–60 characters" }
         val colors=json.getJSONObject("colors")
@@ -254,12 +254,12 @@ object OrbitThemes {
     internal fun isBuiltIn(id:String)=id in retiredThemes || id=="midnight" || id=="slate" || id=="ember" || id==SPLIT_THEME
     fun canDelete(theme:Theme)=!isBuiltIn(theme.id)
     fun delete(context:Context,theme:Theme) {
-        require(canDelete(theme)) { "Built-in Orbit themes cannot be deleted" }
+        require(canDelete(theme)) { "Built-in themes cannot be deleted" }
         UserDataStore.deleteNativeTheme(context,theme.id)
         refresh(context)
     }
     fun create(context:Context,name:String,base:Theme):Theme {
-        val theme=base.copy(id="custom-${java.util.UUID.randomUUID()}",name=name.trim(),description="Created in Orbit · Based on ${base.name}")
+        val theme=base.copy(id="custom-${java.util.UUID.randomUUID()}",name=name.trim(),description="Created in Retro Cove · Based on ${base.name}")
         parse(theme.json())
         UserDataStore.saveNativeTheme(context,theme.id,theme.json())
         refresh(context)

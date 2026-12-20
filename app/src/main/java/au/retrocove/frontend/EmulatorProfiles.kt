@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.content.ComponentName
 import android.content.Context
@@ -62,7 +62,7 @@ data class EmulatorProfile(
                 "xbox" in systems && component?.packageName=="Ali.Xanite.green" && context!=null &&
                 game.uri.authority=="com.android.externalstorage.documents") {
                 val document=android.provider.DocumentsContract.getDocumentId(game.uri)
-                val folders=LibraryRepository(context).folders(au.orbit.frontend.systems.first { it.id=="xbox" }).mapNotNull { folder ->
+                val folders=LibraryRepository(context).folders(au.retrocove.frontend.systems.first { it.id=="xbox" }).mapNotNull { folder ->
                     runCatching {
                         if(android.provider.DocumentsContract.isDocumentUri(context,folder))android.provider.DocumentsContract.getDocumentId(folder)
                         else android.provider.DocumentsContract.getTreeDocumentId(folder)

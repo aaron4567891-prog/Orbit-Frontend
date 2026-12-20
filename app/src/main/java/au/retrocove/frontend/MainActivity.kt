@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.net.Uri
 
@@ -14,6 +14,9 @@ import androidx.core.view.OneShotPreDrawListener
 import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executors
 
+/** Marks Retro Cove bringing itself back (not the player opening it), so the opening does not play again. */
+internal const val QUIET_RETURN = "quietReturn"
+
 open class MainActivity : Activity() {
     var showingCompanion=false
         private set
@@ -25,9 +28,20 @@ open class MainActivity : Activity() {
     private fun updateSystemsMusic() {
         systemsMusic.setBrowsing(
             musicVisible && !showingCompanion && (musicDuringStartup || ready && activeTab == 0 && !library && !scanning) &&
-                startMenu?.isShowing != true && UserDataStore.cachedInt("systemsMusic", 1) != 0,
+                startMenu?.isShowing != true && musicSettingOn(),
             visible = musicVisible && !showingCompanion
         )
+    }
+    /**
+     * The Background music setting. It lives in the data folder, which straight after a reboot can take half a
+     * minute to become readable, so a copy is kept in Orbit's own storage and the built-in music starts at once.
+     */
+    private fun musicSettingOn(): Boolean {
+        val saved = getSharedPreferences("startup", MODE_PRIVATE)
+        if (!UserDataStore.settingsLoaded) return saved.getBoolean("systemsMusic", true)
+        val on = UserDataStore.cachedInt("systemsMusic", 1) != 0
+        if (saved.getBoolean("systemsMusic", true) != on) saved.edit().putBoolean("systemsMusic", on).apply()
+        return on
     }
     private var gameMediaRoot:View?=null
     private var gameMediaSurface:GameMediaSurface?=null
@@ -37,8 +51,10 @@ open class MainActivity : Activity() {
     /** A settings window is open on either screen: the second screen stops the game's video and shows the settings card. */
     private val settingsOpen get() = startMenu?.isShowing == true || EmulatorSettings.menuVisible(this)
     fun companionSelection(): Pair<SystemSpec,Game>? =
-        // Settings, the Theatre and PS Remote Play show no game, so no game's video plays behind them.
+        // Settings, the Theatre and PS Remote Play show no game, so no game's video plays behind them. Nor does one
+        // before startup is done: while the logo shows, setup is open, or the first scan runs behind the logo.
         if(settingsOpen || openShelf!=null) null
+        else if(!ready || welcomeSetup?.isShowing==true || waitingForSetupScan) null
         else if(shownGlowHome!=null) shownGlowHome?.focusedGame
         else if(ready && !showingCompanion && activeTab==0 && library && !scanning &&
             !EmulatorSettings.menuVisible(this) && activeSplitTileMenu()?.shortcutSelected!=true)
@@ -227,6 +243,8 @@ open class MainActivity : Activity() {
     private var romFolderResult: ((Uri?) -> Unit)? = null
     private var mediaTransferPanel: MediaTransferPanel? = null
     private var mediaTransferBack: (() -> Unit)? = null
+    private var welcomeSetup: WelcomeSetup? = null
+    private var setupFolderResult: ((Intent?) -> Unit)? = null
     private val tabViews = mutableMapOf<Int, View>()
     private val tabFocus = mutableMapOf<Int, View>()
     private var warmingTabs = false
@@ -400,7 +418,8 @@ open class MainActivity : Activity() {
             }
             refreshThemeBackdrop()
             val topSettings=activeTab==2 && OrbitThemeArtwork.screen(this)=="top"
-            val themed=ready && (activeTab==0 || topSettings || OrbitThemeArtwork.image(this,OrbitThemes.current(),"background")!=null)
+            // The logo screen keeps a black status bar like setup over it, even once the library is ready behind it.
+            val themed=ready && view.tag!=LOGO_SCREEN && (activeTab==0 || topSettings || OrbitThemeArtwork.image(this,OrbitThemes.current(),"background")!=null)
             val splitPage=activeTab==0 && view.findViewWithTag<View>(SplitTileMenu.TAG)!=null
             val switchingSplitPages = splitPage && switchingLibraryViews &&
                 previousLibraryPage?.findViewWithTag<View>(SplitTileMenu.TAG) != null
@@ -1291,8 +1310,6 @@ open class MainActivity : Activity() {
     /** False while the loading screen shows, before the theme and library are read. */
     internal val libraryShown get() = ready
     private var startupNotice: String? = null
-    private lateinit var startupStatus: TextView
-    private lateinit var startupProgress: ProgressLine
     private val system get() = systems[selected]
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -1316,76 +1333,58 @@ open class MainActivity : Activity() {
         val startupBegan=android.os.SystemClock.elapsedRealtime()
         val restoreGameList = state?.getBoolean("library") == true
         startupFinished = state?.getBoolean("startupFinished") ?: false
-        // The logo, a slim progress line and one line saying what is happening.
-        val loading = FrameLayout(this).apply { setBackgroundColor(OrbitPalette.window) }
-        val centre = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        centre.addView(OrbitLogoView(this, blue), LinearLayout.LayoutParams(dp(120), dp(120)))
-        centre.addView(text("ORBIT", 26f).apply {
-            typeface = Typeface.DEFAULT_BOLD; letterSpacing = 0.5f; gravity = Gravity.CENTER
-            // Letter spacing also follows the last letter; pad the left so the word stays centred.
-            setPadding(dp(13), dp(10), 0, 0)
-        })
-        startupProgress = ProgressLine(this, blue)
-        centre.addView(startupProgress, LinearLayout.LayoutParams(dp(240), dp(3)).apply { topMargin = dp(28) })
-        startupStatus = text("Preparing systems and your data folder…", 13f, muted).apply {
-            gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+        // A fresh start opens with the logo switching on to the chime; coming back to a running library does not.
+        val fresh = state == null && !intent.hasExtra("navigationTab")
+        // On a first start the welcome plays the opening itself and rises straight on from it, all in one window; the
+        // logo screen behind it shows only the sky, so no logo shows before the welcome's.
+        val introInSetup = fresh && WelcomeSetup.needed(this)
+        // Every other fresh start plays the full opening over the sky, and Home shows once it has and the library is read.
+        present(logoScreen(showLogo = !fresh))
+        if (fresh && !introInSetup) {
+            introEndsAt = android.os.SystemClock.uptimeMillis() + CoveOpening.LENGTH
+            playOpening(endWhenDone = false)
         }
-        centre.addView(startupStatus, LinearLayout.LayoutParams(dp(420), -2).apply { topMargin = dp(10) })
-        loading.addView(centre, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        // Scan results go to the status line; these two are no longer shown as a list.
-        val foundCount=text("",18f)
-        val foundSystems=text("",14f,muted)
-        loading.addView(text("B  Skip scan", 13f, muted).apply {
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            isClickable = true
-            setOnClickListener { skipStartup.set(true); startupStatus.text = "Opening saved library…" }
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(18) })
-        present(loading)
+        if (introInSetup) {
+            introEndsAt = android.os.SystemClock.uptimeMillis() + introLength + WELCOME_ARRIVAL
+            StartupChime.play(this)
+            showWelcomeSetup(intro = introLength)
+        }
+        // The other screen opens once the opening has played, rather than stuttering it.
+        if (fresh) DualScreenCoordinator.holdPanel(introEndsAt + 300L)
         worker.execute {
             var scannedOnStartup=false
             var refreshSavedLibrary = false
             val result = runCatching {
-                UserDataStore.initialize(this)
-                if (UserDataStore.accessError != null) {
-                    // Straight after a reboot shared storage may not be ready yet; wait for it instead of
-                    // reporting the folder as unavailable. Skip scan stops waiting.
-                    runOnUiThread { if (!isDestroyed && !ready) startupStatus.text = "Waiting for storage…" }
-                    UserDataStore.awaitAccess(this, cancelled = { skipStartup.get() || isDestroyed })
-                    runOnUiThread { if (!isDestroyed && !ready) startupStatus.text = "Preparing systems and your data folder…" }
-                }
-                if (!restoreGameList) runOnUiThread {
+                // The music is built in, so it starts as soon as the opening logo and chime are done rather than after
+                // the data folder is ready. Waiting also keeps the intro smooth.
+                if (!restoreGameList) runOnUiThread { afterIntro {
                     if (!isDestroyed && !isFinishing && !ready && !showingCompanion &&
                         intent.getIntExtra("navigationTab", 0) == 0) {
                         musicDuringStartup = true
                         updateSystemsMusic()
                     }
+                } }
+                UserDataStore.initialize(this)
+                if (UserDataStore.accessError != null) {
+                    // Straight after a reboot shared storage may not be ready yet; wait for it instead of
+                    // reporting the folder as unavailable. B stops waiting.
+                    UserDataStore.awaitAccess(this, cancelled = { skipStartup.get() || isDestroyed })
                 }
+                // Now the real setting is known: music the player turned off stops.
+                runOnUiThread { afterIntro { if (!isDestroyed) updateSystemsMusic() } }
                 SystemCatalog.initialize(this)
                 repository = LibraryRepository(this)
                 val startupReports = mutableMapOf<SystemSpec, RomScanResult>()
-                val scanOnStartup=!startupFinished && UserDataStore.int(this,"scanOnStartup",1)!=0
+                // A new install's first scan is in the welcome setup's Games step, where its progress shows.
+                val scanOnStartup=!startupFinished && UserDataStore.int(this,"scanOnStartup",1)!=0 && !WelcomeSetup.needed(this)
                 refreshSavedLibrary = scanOnStartup && repository.populatedSystems().isNotEmpty()
                 scannedOnStartup = scanOnStartup && !refreshSavedLibrary
                 if(scannedOnStartup) {
-                    var foundGames=0
-                    val foundNames=mutableListOf<String>()
-                    runOnUiThread { if(!isDestroyed)startupStatus.text="Preparing emulator profiles…" }
                     prepareLaunchProfiles()
                     try {
                         val warnings=StartupScanner.scan(repository,{ skipStartup.get() },{ spec,report ->
                             startupReports[spec]=report
-                            if(report.games.isNotEmpty())foundNames.add("${spec.title} · ${report.games.size} games")
-                            foundGames+=report.games.size
-                            val count="$foundGames games · ${foundNames.size} systems found"
-                            val names=foundNames.takeLast(5).joinToString("\n")
-                            runOnUiThread { if(!isDestroyed && !ready) { foundCount.text=count;foundSystems.text=names } }
-                        }) { message,done,total ->
-                            runOnUiThread { if(!isDestroyed && !ready && !skipStartup.get()) {
-                                startupStatus.text=message
-                                startupProgress.isIndeterminate=total==0
-                                startupProgress.max=total.coerceAtLeast(1);startupProgress.progress=done
-                            } }
-                        }
+                        }) { _,_,_ -> }
                         startupNotice=warnings.takeIf { it.isNotEmpty() }?.let { "Startup scan: ${it.size} folder errors. Check ROM library settings." }
                     } catch(_:java.util.concurrent.CancellationException) { }
                 }
@@ -1405,6 +1404,8 @@ open class MainActivity : Activity() {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 musicDuringStartup = false
                 result.onSuccess { (available, first, loaded) ->
+                    // The welcome playing the opening can go on into setup now the library's data is read.
+                    welcomeSetup?.libraryLoaded()
                     populated = available
                     pages = loaded
                     selected = systems.indexOf(first)
@@ -1415,24 +1416,43 @@ open class MainActivity : Activity() {
                     pickingSystem = systems.find { it.id == state?.getString("picking") }
                     // Ember's Home opens on the first recent game's art: it is read while the loading screen is still
                     // up, so Home's first frame has it rather than a blank screen the pictures then fade into.
-                    warmHome {
-                        if (isDestroyed || isFinishing) return@warmHome
-                        startupFinished = true; ready = true; scanning = false; render()
-                        // The bottom screen shows Home's game now rather than at its next update.
-                        DualScreenCoordinator.refreshMedia()
-                        // The look is known only now, so the snow can start (onResume came before the theme was read).
-                        if (!showingCompanion && resumedNow) HolidaySnow.update(this, resumed = true)
-                        // First start: offer Android's own "use Orbit as home" choice once.
-                        window.decorView.postDelayed({ if (!isDestroyed && !showingCompanion) HomeRole.askOnce(this) }, 1200L)
-                        android.util.Log.i("OrbitStartup","Library ready in ${android.os.SystemClock.elapsedRealtime()-startupBegan} ms; startupScan=$scannedOnStartup")
-                        FrontendRefreshRate.apply(this)
-                        warmTabViews()
-                        intent.takeIf { it.hasExtra("navigationTab") }?.let { navigateTab(it.getIntExtra("navigationTab", 0)); it.removeExtra("navigationTab") }
-                        DualScreenCoordinator.libraryReady()
-                        if (refreshSavedLibrary && !skipStartup.get()) libraryScanner().start()
-                        if(!scannedOnStartup)libraryRefreshWorker.execute { runCatching { prepareLaunchProfiles() } }
-                    }
+                    warmHome { afterIntro {
+                        if (isDestroyed || isFinishing) return@afterIntro
+                        startupFinished = true; ready = true; scanning = false
+                        val firstSetup = !showingCompanion && WelcomeSetup.needed(this)
+                        // The rest builds the library, which is heavy. On a first start the welcome takes over from the
+                        // opening logo first, and the library is built behind it once it has arrived, so that motion runs
+                        // smoothly; setup covers the screen until then.
+                        val finishStartup = finishStartup@{
+                            if (isDestroyed || isFinishing) return@finishStartup
+                            render()
+                            // The bottom screen shows Home's game now rather than at its next update.
+                            DualScreenCoordinator.refreshMedia()
+                            // The look is known only now, so the snow can start (onResume came before the theme was read).
+                            if (!showingCompanion && resumedNow) HolidaySnow.update(this, resumed = true)
+                            // Setup offers the home screen itself; otherwise Android's own "use Retro Cove as home" choice
+                            // is offered once.
+                            if (!firstSetup) window.decorView.postDelayed({ if (!isDestroyed && !showingCompanion) HomeRole.askOnce(this) }, 1200L)
+                            android.util.Log.i("OrbitStartup","Library ready in ${android.os.SystemClock.elapsedRealtime()-startupBegan} ms; startupScan=$scannedOnStartup")
+                            FrontendRefreshRate.apply(this)
+                            warmTabViews()
+                            intent.takeIf { it.hasExtra("navigationTab") }?.let { navigateTab(it.getIntExtra("navigationTab", 0)); it.removeExtra("navigationTab") }
+                            DualScreenCoordinator.libraryReady()
+                            if (refreshSavedLibrary && !skipStartup.get()) libraryScanner().start()
+                            if(!scannedOnStartup)libraryRefreshWorker.execute { runCatching { prepareLaunchProfiles() } }
+                            // The opening fades away to Home, now built under it.
+                            opening?.let { shown -> window.decorView.post { endOpening(shown) } }
+                        }
+                        if (firstSetup && welcomeSetup?.isShowing == true) finishStartup()
+                        else if (firstSetup) {
+                            showWelcomeSetup(arrivingFrom = shownLogoRect())
+                            window.decorView.postDelayed({ finishStartup() }, 2800L)
+                        } else finishStartup()
+                    } }
                 }.onFailure {
+                    // The welcome that played the opening cannot go on without the library, so the error shows instead.
+                    welcomeSetup?.dismiss(); welcomeSetup = null
+                    opening?.let(::endOpening)
                     updateSystemsMusic()
                     showDataError(it)
                 }
@@ -1491,15 +1511,192 @@ open class MainActivity : Activity() {
                 ?.let { "${games.size} games · ${it.size} folder errors. Check ROM folders & scanner." }
             tabViews.remove(6)?.let { screenHost?.removeView(it) };tabFocus.remove(6)
         }
-        if (activeTab == 0 && (if (library) spec == system else countChanged)) render()
+        // While the logo waits for setup's scan, the library is drawn once, full, when the scan is done.
+        if (ready && activeTab == 0 && (if (library) spec == system else countChanged)) render()
     }
     private fun libraryScanner(): RomLibraryScan =
         romLibraryScan ?: RomLibraryScan(this, repository, worker, ::publishScannedSystem)
             .also { romLibraryScan = it }
+
+    /**
+     * Only the logo on the cove's night sky (as in setup, whatever look is chosen), while the library loads or scans.
+     * With [switchOn] the logo switches on like an old TV to the startup chime. B still skips a scan (see onKeyDown).
+     */
+    private fun logoScreen(switchOn: Boolean = false, showLogo: Boolean = true): View = FrameLayout(this).apply {
+        tag = LOGO_SCREEN
+        addView(CoveSkyView(this@MainActivity, moveFor = if (switchOn) introLength else 0L), FrameLayout.LayoutParams(-1, -1))
+        if (!showLogo) { shownLogo = null; return@apply }
+        val logo = CoveLogoView(this@MainActivity)
+        addView(logo, FrameLayout.LayoutParams(dp(140), dp(140), Gravity.CENTER))
+        shownLogo = logo
+        if (switchOn) {
+            introEndsAt = android.os.SystemClock.uptimeMillis() + introLength
+            logo.powerOn(introLength)
+            StartupChime.play(this@MainActivity)
+        }
+    }
+
+    private val introLength = 1300L
+    /** Retro Cove went out of sight and has not come back yet. */
+    private var stoppedSinceResume = false
+    /** The full opening over the screen, while it shows (see [playOpening]). */
+    private var opening: CoveOpening? = null
+
+    /**
+     * Plays the full opening over everything, to the chime: the TV switching on, then rising as "Retro Cove" writes
+     * itself in. With [endWhenDone] it fades away to the screen under it once it has played; otherwise it stays until
+     * [endOpening].
+     */
+    private fun playOpening(endWhenDone: Boolean) {
+        val decor = window.decorView as? ViewGroup ?: return
+        opening?.let { decor.removeView(it) }
+        val shown = CoveOpening(this)
+        opening = shown
+        decor.addView(shown, ViewGroup.LayoutParams(-1, -1))
+        shown.play { if (endWhenDone) endOpening(shown) }
+        StartupChime.play(this)
+    }
+
+    private fun endOpening(shown: CoveOpening) { shown.leave { if (opening === shown) opening = null } }
+
+    /** Retro Cove opened again from out of sight: the full opening plays, then fades to the screen left as it was. */
+    private fun replayIntro() {
+        if (!ready || showingCompanion || welcomeSetup?.isShowing == true || waitingForSetupScan) return
+        playOpening(endWhenDone = true)
+    }
+    /** How long the welcome takes to rise in after the opening, so the library is built behind it once it has. */
+    private val WELCOME_ARRIVAL = 2600L
+    private val LOGO_SCREEN = "logoScreen"
+    /** The logo on the logo screen showing, which the welcome takes over from. */
+    private var shownLogo: CoveLogoView? = null
+
+    /** Where the logo screen's logo is on screen, while it shows. */
+    private fun shownLogoRect(): android.graphics.Rect? = shownLogo?.takeIf { it.isAttachedToWindow && it.width > 0 }?.let { logo ->
+        val at = IntArray(2); logo.getLocationOnScreen(at)
+        android.graphics.Rect(at[0], at[1], at[0] + logo.width, at[1] + logo.height)
+    }
+    /** When the opening logo's switch-on ends: the library waits for it, so it is never cut off part way. */
+    private var introEndsAt = 0L
+
+    /** Runs [block] once the opening logo has finished switching on. */
+    private fun afterIntro(block: () -> Unit) {
+        val wait = introEndsAt - android.os.SystemClock.uptimeMillis()
+        if (wait <= 0) block() else window.decorView.postDelayed({ if (!isDestroyed && !isFinishing) block() }, wait)
+    }
+
+    /**
+     * The first scan of a new library, straight after setup: the logo shows until every games folder is read, then
+     * the library opens full rather than filling in system by system. B stops it and opens what was found so far.
+     */
+    private fun scanBehindLogo() {
+        skipStartup.set(false); ready = false
+        present(logoScreen())
+        worker.execute {
+            val reports = mutableMapOf<SystemSpec, RomScanResult>()
+            runCatching { StartupScanner.scan(repository, { skipStartup.get() || isDestroyed }, { spec, report -> reports[spec] = report }) { _, _, _ -> } }
+            val available = runCatching { repository.populatedSystems(reports) }.getOrDefault(emptyList())
+            val loaded = available.associate { spec -> spec.id to page(reports[spec] ?: repository.cached(spec) ?: RomScanResult(emptyList(), emptyList())) }
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                populated = available; pages = loaded
+                available.firstOrNull()?.let { first ->
+                    selected = systems.indexOf(first); focusedSystemIndex = selected
+                    games = loaded[first.id]?.games.orEmpty()
+                }
+                tabViews.values.forEach { screenHost?.removeView(it) }; tabViews.clear(); tabFocus.clear()
+                ready = true; render()
+                DualScreenCoordinator.libraryReady()
+            }
+        }
+    }
+
+    /** True while the logo shows for the scan setup started; B opens the library before it finishes. */
+    private var waitingForSetupScan = false
+
+    private fun waitForSetupScan() {
+        val scanner = libraryScanner()
+        waitingForSetupScan = true; ready = false
+        present(logoScreen())
+        scanner.onUpdate = { if (!scanner.busy) openAfterSetupScan() }
+    }
+
+    private fun openAfterSetupScan() {
+        if (!waitingForSetupScan || isDestroyed || isFinishing) return
+        waitingForSetupScan = false
+        libraryScanner().onUpdate = null
+        tabViews.values.forEach { screenHost?.removeView(it) }; tabViews.clear(); tabFocus.clear()
+        ready = true; render()
+        DualScreenCoordinator.libraryReady()
+    }
+
+    /** The welcome and setup screens, over the library: on first start, and from Settings → System. */
+    private fun showWelcomeSetup(arrivingFrom: android.graphics.Rect? = null, intro: Long = 0L) {
+        if (isDestroyed || isFinishing || welcomeSetup?.isShowing == true) return
+        welcomeSetup = WelcomeSetup(this, object : WelcomeSetup.Host {
+            override fun pickGamesFolder(result: (Uri?) -> Unit) = pickRomFolder(result)
+            override fun pickFolder(initial: Uri?, result: (Intent?) -> Unit) {
+                setupFolderResult = result
+                runCatching {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                        .apply { initial?.let { putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it) } }
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
+                        113, popupLaunchOptions())
+                }.onFailure { setupFolderResult = null; showDataError(it) }
+            }
+            override fun scanner() = libraryScanner()
+            override fun addGamesFolder(uri: Uri) = repository.addCollectionRoot(uri)
+            override fun removeGamesFolder(tree: Uri) {
+                fun inTree(uri: Uri) = runCatching {
+                    uri.authority == tree.authority &&
+                        android.provider.DocumentsContract.getTreeDocumentId(uri) == android.provider.DocumentsContract.getTreeDocumentId(tree)
+                }.getOrDefault(false)
+                repository.collectionRoots().filter(::inTree).forEach(repository::removeCollectionRoot)
+                systems.forEach { spec -> repository.folders(spec).filter(::inTree).forEach { repository.removeFolder(spec, it) } }
+            }
+            override fun gamesFolders() = repository.collectionRoots() + systems.flatMap { repository.folders(it) }
+            override fun gamesFound() = pages.values.sumOf { it.games.size } to populated.size
+            override fun themeChosen() = themeApplied()
+            override fun dataFolderChanged() {
+                worker.execute {
+                    runCatching { OrbitThemes.refresh(this@MainActivity) }
+                    runOnUiThread { if (!isDestroyed) { themeApplied(); scan() } }
+                }
+            }
+            override fun importArtwork() {
+                runCatching {
+                    startActivityForResult(Intent(this@MainActivity, MediaTransferActivity::class.java)
+                        .putStringArrayListExtra("populatedSystems", ArrayList(populated.map { it.id })), 106)
+                }.onFailure(::showDataError)
+            }
+            override fun finished(completed: Boolean) {
+                welcomeSetup = null
+                // Finishing setup opens Retro Cove as every start does, with the full opening; closing it part way does not.
+                if (completed) playOpening(endWhenDone = true)
+                // Setup no longer holds back the second screen's game and video.
+                DualScreenCoordinator.refreshMedia()
+                when {
+                    // Setup started the scan when the games folder was chosen: the logo shows until it is done.
+                    libraryScanner().busy -> waitForSetupScan()
+                    // Folders from a setup Retro Cove closed part way through, never scanned.
+                    populated.isEmpty() && gamesFolders().isNotEmpty() -> scanBehindLogo()
+                    else -> render()
+                }
+            }
+        }, intro).also {
+            // Run again from Settings, the library is already read, so setup can go on at once.
+            if (ready) it.libraryLoaded()
+            it.show(arrivingFrom)
+        }
+    }
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putBoolean("companionRole",showingCompanion); out.putBoolean("startupFinished", startupFinished); out.putInt("system", selected); out.putBoolean("library", library); out.putString("picking", pickingSystem?.id) }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // Opened again from the app icon or the Home button while out of sight: the opening plays again. Retro Cove's own
+        // returns (focus moving between the screens, ending a game from the controller) are marked and do not.
+        if (stoppedSinceResume && intent.action == Intent.ACTION_MAIN && !intent.getBooleanExtra(QUIET_RETURN, false) &&
+            (intent.hasCategory(Intent.CATEGORY_LAUNCHER) || intent.hasCategory(Intent.CATEGORY_HOME))) replayIntro()
+        intent.removeExtra(QUIET_RETURN)
         if (!ready && intent.getIntExtra("navigationTab", 0) != 0) {
             musicDuringStartup = false
             updateSystemsMusic()
@@ -1533,7 +1730,9 @@ open class MainActivity : Activity() {
     private var resumedNow = false
     override fun onResume() {
         super.onResume()
+        stoppedSinceResume = false
         resumedNow = true
+        welcomeSetup?.resumed()
         if (!showingCompanion) prepareShelves()
         FrontendNavigationBar.apply(this)
         if (windowManager.defaultDisplay.displayId != android.view.Display.DEFAULT_DISPLAY) ThorAudioFocus.bottomScreenResumed()
@@ -1577,6 +1776,7 @@ open class MainActivity : Activity() {
         super.onPause()
     }
     override fun onStop() {
+        stoppedSinceResume = true
         musicVisible = false
         updateSystemsMusic()
         companionPanel?.stop()
@@ -1584,7 +1784,7 @@ open class MainActivity : Activity() {
         super.onStop()
     }
     override fun onTrimMemory(level: Int) { super.onTrimMemory(level); gameLogos.trim(level) }
-    override fun onDestroy() { HolidaySnow.remove(this);systemArtworkSelection.clear();remoteSettingsDialog?.dismiss();systemsMusic.destroy();mediaTransferPanel?.destroy();scraperSettingsPanel?.destroy();themeBackdrop?.destroy();gamePreloader?.destroy();importedSystems?.destroy();importedScene?.destroy();gameLogos.destroy();companionPanel?.destroy();if(showingCompanion)DualScreenCoordinator.panelDestroyed(this);colorfulSystems?.destroy(); artworkPanel?.destroy(); discardPreparedArtwork(); appsPanel?.destroy(); skipStartup.set(true); generation++; libraryRefreshWorker.shutdownNow();worker.shutdownNow();retroAchievementsWorker.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { welcomeSetup?.dismiss();welcomeSetup=null;HolidaySnow.remove(this);systemArtworkSelection.clear();remoteSettingsDialog?.dismiss();systemsMusic.destroy();mediaTransferPanel?.destroy();scraperSettingsPanel?.destroy();themeBackdrop?.destroy();gamePreloader?.destroy();importedSystems?.destroy();importedScene?.destroy();gameLogos.destroy();companionPanel?.destroy();if(showingCompanion)DualScreenCoordinator.panelDestroyed(this);colorfulSystems?.destroy(); artworkPanel?.destroy(); discardPreparedArtwork(); appsPanel?.destroy(); skipStartup.set(true); generation++; libraryRefreshWorker.shutdownNow();worker.shutdownNow();retroAchievementsWorker.shutdownNow(); super.onDestroy() }
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     /** Gives text drawn in one of the old colours the new one in its place (keyed by colour, alpha kept). */
     private fun recolourText(view: View, colours: Map<Int, Int>) {
@@ -2458,6 +2658,12 @@ open class MainActivity : Activity() {
         }
         if (requestCode == 106) {
             if (resultCode == RESULT_OK) refreshTransferredMedia()
+            welcomeSetup?.artworkImported(resultCode == RESULT_OK)
+            return
+        }
+        if (requestCode == 113) {
+            val callback = setupFolderResult; setupFolderResult = null
+            callback?.invoke(if (resultCode == RESULT_OK) data else null)
             return
         }
         if (requestCode == 103) { scan(); return }
@@ -3378,7 +3584,7 @@ open class MainActivity : Activity() {
                 heading("Media library")
                 if (!OrbitPalette.glass) neoAssetsOption()
                 val transferRow = optionRows.size
-                option("Media transfer", "Copy or move media from NeoStation, your personal NeoStation build or ES-DE into Orbit.", preview = true) {
+                option("Media transfer", "Copy or move media from NeoStation, your personal NeoStation build or ES-DE into Retro Cove.", preview = true) {
                     mediaTransferBack = returnToParent(transferRow, subpage)
                     val panel = mediaTransferPanel ?: MediaTransferPanel(
                         this, { populated }, { mediaTransferBack?.invoke() }, ::refreshTransferredMedia
@@ -3569,7 +3775,7 @@ open class MainActivity : Activity() {
                 row("Profile", "View your points.", ::profile)
                 row("Recent unlocks", "View achievements earned in the last 24 hours.", ::recent)
                 row("Game progress", "Browse achievement progress by game.") { progress(it) }
-                option("Disconnect", "Remove the saved RetroAchievements account from Orbit.") {
+                option("Disconnect", "Remove the saved RetroAchievements account from Retro Cove.") {
                     RetroAchievements.save(this, null)
                     showCategory(index, enter = true, restoreOption = connectionRow)
                 }
@@ -3616,7 +3822,7 @@ open class MainActivity : Activity() {
                 option("Back", "Return to Library.") { returnFromSubpage?.invoke() }
                 first = null
                 detail.addView(status)
-                val add = option("Add ROM folder", "Choose a global folder. Orbit will look for system folders inside it.") {
+                val add = option("Add ROM folder", "Choose a global folder. Retro Cove will look for system folders inside it.") {
                     if (!scanner.busy) pickRomFolder { uri ->
                         if (uri != null) runCatching { repository.addCollectionRoot(uri) }
                             .onSuccess { showRomFolders(); scanner.start() }
@@ -3688,7 +3894,7 @@ open class MainActivity : Activity() {
                             }.onFailure { showDataError(it) }
                     }
                 }
-                "PC Game Streaming" -> detail.addView(text("Orbit has nothing to set here yet.", 16f, muted))
+                "PC Game Streaming" -> detail.addView(text("Retro Cove has nothing to set here yet.", 16f, muted))
                 "General" -> if (bottomOnly) {
                     val dockEnabled = AppDock.enabled(this)
                     option("App dock", "Show the app dock on the bottom screen.", if (dockEnabled) "On" else "Off") {
@@ -3703,7 +3909,7 @@ open class MainActivity : Activity() {
                         showCategory(index, enter = true, romFoldersOption = romFoldersRow)
                     }
                     val startup = UserDataStore.int(this, "scanOnStartup", 1) != 0
-                    option("Scan on startup", "Refresh saved ROM folders when Orbit starts.", if (startup) "On" else "Off") {
+                    option("Scan on startup", "Refresh saved ROM folders when Retro Cove starts.", if (startup) "On" else "Off") {
                         runCatching { UserDataStore.put(this, "settings", "scanOnStartup", if (startup) 0 else 1) }
                             .onSuccess { redrawSection() }.onFailure { showDataError(it) }
                     }
@@ -3722,14 +3928,19 @@ open class MainActivity : Activity() {
                             .onFailure(::showDataError)
                     }
                     val isHome = HomeRole.isDefault(this)
-                    option("Default home app", "Use Orbit when you press Home. Android asks you to confirm.",
-                        if (isHome) "Orbit" else "Not set") { if (!isHome) HomeRole.request(this) else startActivity(Intent(android.provider.Settings.ACTION_HOME_SETTINGS)) }
-                    option("User data folder", UserDataStore.accessError ?: "Move your Orbit settings and media to another folder. Now: ${UserDataStore.location(this)}") {
+                    option("Default home app", "Use Retro Cove when you press Home. Android asks you to confirm.",
+                        if (isHome) "Retro Cove" else "Not set") { if (!isHome) HomeRole.request(this) else startActivity(Intent(android.provider.Settings.ACTION_HOME_SETTINGS)) }
+                    option("User data folder", UserDataStore.accessError ?: "Move your Retro Cove settings and media to another folder. Now: ${UserDataStore.location(this)}") {
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
                             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                         ), 101, popupLaunchOptions())
                     }
-                    option("Exit Orbit", "Close Orbit on both screens.") { exitOrbit() }
+                    option("Run setup again", "Go through the welcome setup again: data folder, look, games, artwork and home screen. Nothing is reset; B on the first page closes it.") {
+                        // It opens as on a first start: the TV switching on to the chime, then rising into the welcome.
+                        StartupChime.play(this)
+                        showWelcomeSetup(intro = introLength)
+                    }
+                    option("Exit Retro Cove", "Close Retro Cove on both screens.") { exitOrbit() }
                 }
                 "Display" -> {
                     val refresh = FrontendRefreshRate.selected(this)
@@ -3799,7 +4010,7 @@ open class MainActivity : Activity() {
                             }, { parent() })
                             embedPage(picker.view, parent, picker.focusView, picker::handle, "Theme background", showBack = false)
                         }
-                        option("Theme background", "Pick a background and accent colour for Orbit. They apply to the Ember look only.",
+                        option("Theme background", "Pick a background and accent colour for Retro Cove. They apply to the Ember look only.",
                             "› " + GlowColours.summary(this), preview = true) { colours(0) }
                     }
                     val themesRow = optionRows.size
@@ -3813,6 +4024,10 @@ open class MainActivity : Activity() {
                     option("Background music", "Play music while browsing Systems.", if (musicOn) "On" else "Off") {
                         runCatching { UserDataStore.put(this, "settings", "systemsMusic", if (musicOn) 0 else 1) }
                             .onSuccess { updateSystemsMusic(); redrawSection() }.onFailure { showDataError(it) }
+                    }
+                    val chimeOn = StartupChime.enabled(this)
+                    option("Startup chime", "Play a short chime as the logo switches on when Retro Cove opens.", if (chimeOn) "On" else "Off") {
+                        StartupChime.setEnabled(this, !chimeOn); redrawSection()
                     }
                     // Animations, with the page transition beside the others.
                     links.filter { !it.atEnd }.forEach { link ->
@@ -3859,7 +4074,7 @@ open class MainActivity : Activity() {
                     heading("Device information")
                     val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
                     listOf("Manufacturer" to android.os.Build.MANUFACTURER, "Model" to android.os.Build.MODEL,
-                        "Android" to android.os.Build.VERSION.RELEASE, "Orbit" to version).forEach { (name, value) ->
+                        "Android" to android.os.Build.VERSION.RELEASE, "Retro Cove" to version).forEach { (name, value) ->
                         detail.addView(text("$name:  $value", 15f).apply { setPadding(dp(2), dp(2), 0, dp(2)) })
                     }
                 }
@@ -4277,7 +4492,7 @@ open class MainActivity : Activity() {
         }
         val initial = (if (single) firstOption() else null) ?: categoryButtons[pageCategory]
         if(popup!=null) {
-            val title = windowTitle ?: if (bottomOnly) "Dual Screen Settings" else "Orbit options"
+            val title = windowTitle ?: if (bottomOnly) "Dual Screen Settings" else "Retro Cove options"
             popup.clearTabs(title)
             popup.page(title,root,back=back,handle={ _,event -> handleSettings(event) })
             initial.post { if(popup.dialog.isShowing)initial.requestFocus() }
@@ -4390,6 +4605,9 @@ open class MainActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (showingCompanion) return DualScreenCoordinator.dispatchCompanionKey(this, event)
+        // Nothing behind the opening is pressed while it plays. Once it has, buttons work again (B still stops a slow
+        // start's wait for storage, say) even if it stays up until the library is ready.
+        if (opening?.playing == true) return true
         openShelf?.let { return it.first.handle(event) }
         systemQuickMenu?.let { return it.handle(event) }
         remotePopups.removeAll { !it.isShowing }
@@ -5945,7 +6163,10 @@ open class MainActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if(showingCompanion)return true
         if (!ready) {
-            if (keyCode == KeyEvent.KEYCODE_BUTTON_B || keyCode == KeyEvent.KEYCODE_BACK) skipStartup.set(true)
+            if (keyCode == KeyEvent.KEYCODE_BUTTON_B || keyCode == KeyEvent.KEYCODE_BACK) {
+                // Setup's scan carries on in the background; the library fills in as it finds the rest.
+                if (waitingForSetupScan) openAfterSetupScan() else skipStartup.set(true)
+            }
             if (keyCode == KeyEvent.KEYCODE_BUTTON_A) currentFocus?.performClick()
             return true
         }

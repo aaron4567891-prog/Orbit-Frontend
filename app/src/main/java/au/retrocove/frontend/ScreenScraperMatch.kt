@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 internal object ScreenScraperMatch {
     private val systems = mapOf(

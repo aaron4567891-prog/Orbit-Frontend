@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android's opening splash shows the icon on setup's night sky rather than grey, so opening has no colour jump. -->
+    <style name="RetroCove" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#FF2A1250</item>
+    </style>
+</resources>

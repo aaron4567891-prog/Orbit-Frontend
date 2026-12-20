@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 internal object SystemLogoAnimation {
     const val KEY = "systemLogoSelectionZoom"

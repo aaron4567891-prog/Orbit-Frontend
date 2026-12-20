@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 /** Media preferences for the artwork slot assigned to each display by the active theme. */
 internal object ScreenMediaSettings {

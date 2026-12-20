@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -236,7 +236,7 @@ object EmulatorSettings {
                 MenuBrowseState.Icon.DISPLAY -> R.drawable.ic_companion_display
                 MenuBrowseState.Icon.SEARCH -> R.drawable.ic_companion_search
             }
-            return CompanionBrowse(browse.key,browse.title,"Orbit menu",iconResource=icon)
+            return CompanionBrowse(browse.key,browse.title,"Retro Cove menu",iconResource=icon)
         }
         var onShoulder: ((Int) -> Unit)? = null
         override var isTabbed=false
@@ -563,7 +563,7 @@ object EmulatorSettings {
         }
         private val frame = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val dialog = AlertDialog.Builder(activity,if(fullScreen)android.R.style.Theme_Material_NoActionBar_Fullscreen else 0)
-            .setTitle("Orbit menu").setView(frame).setNegativeButton("Back", null).create()
+            .setTitle("Retro Cove menu").setView(frame).setNegativeButton("Back", null).create()
         var revision=0
             private set
         private var goBack: () -> Unit = { dialog.dismiss() }

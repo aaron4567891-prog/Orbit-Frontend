@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import org.w3c.dom.Element
 import javax.xml.parsers.DocumentBuilderFactory
@@ -79,7 +79,7 @@ object EsDeXml {
                                         if(prop.tagName in paths && value.isNotBlank())value=resolve(path,value) ?: ""
                                         props[prop.tagName]=value
                                     }
-                                    if(item.tagName in setOf("carousel","grid"))warnings.add("${item.tagName.replaceFirstChar(Char::uppercase)} uses Orbit’s native selection layout")
+                                    if(item.tagName in setOf("carousel","grid"))warnings.add("${item.tagName.replaceFirstChar(Char::uppercase)} uses Retro Cove’s native selection layout")
                                     if(props.keys.any { it in setOf("shader","fragmentShader","blurPasses","animationType") })warnings.add("Advanced visual effects are not rendered")
                                     target[name]=Item(item.tagName,name,props)
                                 }

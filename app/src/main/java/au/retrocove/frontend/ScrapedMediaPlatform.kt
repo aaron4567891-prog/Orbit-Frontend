@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject

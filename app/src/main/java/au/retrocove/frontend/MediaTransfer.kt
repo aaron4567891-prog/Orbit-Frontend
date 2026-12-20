@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.content.Context
 import android.net.Uri
@@ -32,11 +32,11 @@ object MediaTransfer {
         }
     }
     fun scan(context:Context,tree:Uri,source:String,cancelled:()->Boolean,progress:(String)->Unit,onlySystem:SystemSpec?=null):MediaImportPlan.Plan {
-        require(!UserDataStore.overlapsUserData(context,tree)) { "Choose the source frontend's media folder, outside Orbit's user data folder." }
+        require(!UserDataStore.overlapsUserData(context,tree)) { "Choose the other frontend's media folder, outside Retro Cove's user data folder." }
         var root=Docs.buildDocumentUriUsingTree(tree,Docs.getTreeDocumentId(tree))
-        val desired=if(source=="es-de")"downloaded_media" else "media"
-        val first=children(context,tree,root)
-        first.singleOrNull { it.directory && it.name.equals(desired,true) }?.let { root=it.uri }
+        // A frontend's whole folder was chosen: start in the part that holds its artwork.
+        val desired=when(source) { "es-de" -> "downloaded_media";"neostation","neostation-personal" -> "media";"retroarch" -> "thumbnails";else -> null }
+        if(desired!=null)children(context,tree,root).singleOrNull { it.directory && it.name.equals(desired,true) }?.let { root=it.uri }
         val rootName=Docs.getDocumentId(root).substringAfterLast('/').substringAfterLast(':')
         val pending=java.util.ArrayDeque<Pair<Uri,List<String>>>().apply { add(root to listOf(rootName)) }
         val files=mutableListOf<MediaImportPlan.Source>();val seen=mutableSetOf<String>()
@@ -69,7 +69,7 @@ object MediaTransfer {
             if(cancelled() || Thread.currentThread().isInterrupted)throw CancellationException()
             check(UserDataStore.location(context)==destination) { "User data folder changed during transfer" }
         }
-        fun temp()=File.createTempFile("orbit-media-import-",".tmp",context.cacheDir)
+        fun temp()=File.createTempFile("media-import-",".tmp",context.cacheDir)
         var completed=0
         try {
             for((_,matches) in plan.matches.groupBy { it.system.id+"/"+it.game.uri }) {
@@ -87,7 +87,7 @@ object MediaTransfer {
                         val hash=stage.inputStream().use { sha256(it,cancelled) }
                         val ext=match.source.path.last().substringAfterLast('.').lowercase(java.util.Locale.ROOT)
                         val name=MediaLayout.fileName(match.game.fileName,ext)
-                        val folder=UserDataStore.mediaTypeFolder(context,match.system.id,match.kind.folder,match.source.path)
+                        val folder=UserDataStore.mediaTypeFolder(context,match.system.id,match.kind.folder)
                         UserDataStore.importMediaFile(context,"${match.system.id}/$folder",name,stage,hash)
                         saved.add(Saved(match,hash,"@/${match.system.id}/$folder/$name"))
                     } catch(error:CancellationException) { throw error }

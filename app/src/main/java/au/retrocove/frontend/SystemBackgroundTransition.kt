@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 /** Background-only motion: list labels and console images stay in place. */
 internal object SystemBackgroundTransition {

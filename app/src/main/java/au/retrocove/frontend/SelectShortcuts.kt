@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.ActivityManager
 import android.content.ComponentName
@@ -18,10 +18,10 @@ import android.widget.Toast
 internal object SelectShortcuts {
     const val KEY = "selectShortcuts"
     const val TITLE = "Select button shortcuts"
-    const val ABOUT = "Select + Y leaves the game that is running and takes you back to Orbit, and Select + X brings up " +
+    const val ABOUT = "Select + Y leaves the game that is running and takes you back to Retro Cove, and Select + X brings up " +
         "the keyboard. Turn this off to leave both to the game."
-    const val NEEDS_SERVICE = "Android needs Orbit's accessibility service turned on for these: switching this on opens " +
-        "that page, where you choose \"Orbit controller shortcuts\"."
+    const val NEEDS_SERVICE = "Android needs Retro Cove's accessibility service turned on for these: switching this on opens " +
+        "that page, where you choose \"Retro Cove controller shortcuts\"."
     /** How long Orbit waits after coming back before closing the game, so it can save as it goes into the background. */
     private const val CLOSE_AFTER_MS = 2500L
 
@@ -41,7 +41,8 @@ internal object SelectShortcuts {
      */
     fun endGame(context: Context, game: String) {
         val orbit = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED) ?: return
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            ?.putExtra(QUIET_RETURN, true) ?: return
         runCatching { context.startActivity(orbit) }.onFailure { return }
         // The game was left on purpose, however soon, so the session ends here rather than staying open for Orbit's
         // own time to count as play.

@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.Activity
 import android.graphics.*
@@ -142,6 +142,9 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
             else -> HomeView(activity,theme,recent.take(6),picks,artwork,count,0,{},{ _,_ -> },{ _,_ -> },{})
         }
     }
+
+    /** A theme's picture, a screen's shape, as the gallery draws it: for the welcome setup's choice of look. */
+    internal fun picture(theme: OrbitThemes.Theme): View = preview(theme, screenShape = true)
 
     /** [screenShape] makes the preview as tall as a screen of its width, so the whole picture shows. */
     private fun preview(theme:OrbitThemes.Theme,games:Boolean=false,screenShape:Boolean=false)=object:View(activity) {
@@ -384,7 +387,7 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
         if(!OrbitThemes.canDelete(theme))return
         val back = { showDetails(theme) }
         showTool("Delete ${theme.name}?", back) {
-            addView(text("If this theme is active, Orbit Midnight will be applied.", 14f, muted))
+            addView(text("If this theme is active, Midnight will be applied.", 14f, muted))
             lateinit var delete: Button
             delete = action("Delete theme") {
                 if (delete.isEnabled) {
@@ -411,8 +414,8 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
         val back = { gallery() }
         val bases = OrbitThemes.list()
         var baseIndex = bases.indexOfFirst { it.id == OrbitThemes.current().id }.coerceAtLeast(0)
-        val name = EditText(activity).apply { hint = "Theme name"; setSingleLine(); keepKeyboardInline(); setText("My Orbit theme"); selectAll() }
-        showTool("Create Orbit theme", back) {
+        val name = EditText(activity).apply { hint = "Theme name"; setSingleLine(); keepKeyboardInline(); setText("My Retro Cove theme"); selectAll() }
+        showTool("Create Retro Cove theme", back) {
             addView(name)
             lateinit var base: Button
             base = action("Starting layout · ${bases[baseIndex].name}") {

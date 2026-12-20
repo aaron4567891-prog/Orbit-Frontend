@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 import android.app.Activity
 import android.graphics.Canvas
@@ -23,7 +23,7 @@ import kotlin.random.Random
 internal object HolidaySnow {
     const val KEY = "holidaySnow"
     const val TITLE = "Holiday snow"
-    const val ABOUT = "Snow falls over Orbit from December 5 through January 5. It stops while you play."
+    const val ABOUT = "Snow falls over Retro Cove from December 5 through January 5. It stops while you play."
 
     fun enabled(activity: Activity) = UserDataStore.int(activity, KEY, 1) != 0
 

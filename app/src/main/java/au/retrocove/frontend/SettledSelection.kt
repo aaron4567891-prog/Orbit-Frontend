@@ -1,4 +1,4 @@
-package au.orbit.frontend
+package au.retrocove.frontend
 
 /** Shares one preview selection while navigation continues through intermediate entries. */
 internal class SettledSelection<T : Any>(

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app's base look; values-v31 adds the night colour behind Android's opening splash. -->
+    <style name="RetroCove" parent="@android:style/Theme.Material.NoActionBar"/>
+</resources>

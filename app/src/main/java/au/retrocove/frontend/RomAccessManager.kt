@@ -8,6 +8,27 @@ import android.provider.DocumentsContract
 
 /** Shares the selected collection tree as well as its ROM, so sibling saves/patches can be opened. */
 object RomAccessManager {
+    /**
+     * [uri] reached through a folder Retro Cove can open. A library brought over from Orbit (or another install) can
+     * keep games under a folder only that app was allowed to open, such as ROMs/psx, while Retro Cove was allowed the
+     * folder around it, ROMs. Android checks access by the folder in the address, so the game is then addressed
+     * through the outer folder instead. Anything already reachable, or not reachable either way, is returned as it is.
+     */
+    fun accessible(context: Context, uri: Uri): Uri {
+        if (uri.scheme != "content" || !DocumentsContract.isTreeUri(uri)) return uri
+        val authority = uri.authority ?: return uri
+        val treeId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return uri
+        val grants = context.contentResolver.persistedUriPermissions
+            .filter { it.isReadPermission && it.uri.authority == authority }
+            .mapNotNull { grant -> runCatching { grant.uri to DocumentsContract.getTreeDocumentId(grant.uri) }.getOrNull() }
+        if (grants.any { it.second == treeId }) return uri
+        val documentId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrDefault(treeId)
+        val outer = grants.filter { (_, id) ->
+            documentId == id || documentId.startsWith(id.trimEnd('/') + "/") || (id.endsWith(":") && documentId.startsWith(id))
+        }.maxByOrNull { it.second.length } ?: return uri
+        return DocumentsContract.buildDocumentUriUsingTree(outer.first, documentId)
+    }
+
     fun persistFolderAccess(context: Context, result: Intent, uri: Uri) {
         val modes = result.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         require(modes and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0) { "Folder did not grant read access" }

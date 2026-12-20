@@ -177,12 +177,13 @@ object GameSessionManager {
 class EmulatorLaunchManager(private val activity: Activity) {
     fun launch(game: Game, displayId: Int, profile: EmulatorProfile) {
         check(profile.installed(activity)) { "${profile.name} is not installed or its launch activity is unavailable." }
-        val launchGame=XboxDiscProvider.prepare(activity,game,profile.component.packageName)
+        val launchGame=XboxDiscProvider.prepare(activity,game.copy(uri=RomAccessManager.accessible(activity,game.uri)),profile.component.packageName)
         val intent = profile.intent(launchGame,activity)
         check(profile.launchDisplay || displayId == activity.windowManager.defaultDisplay.displayId) { "This profile does not support a selected display." }
         start(launchGame, displayId, intent)
     }
-    fun launch(game: Game, displayId: Int, component: android.content.ComponentName) {
+    fun launch(original: Game, displayId: Int, component: android.content.ComponentName) {
+        val game = original.copy(uri = RomAccessManager.accessible(activity, original.uri))
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(game.uri, "application/octet-stream")
             .setComponent(component).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         intent.clipData = android.content.ClipData.newRawUri("ROM", game.uri)

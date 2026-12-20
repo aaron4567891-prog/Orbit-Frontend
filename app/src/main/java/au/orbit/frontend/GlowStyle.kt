@@ -310,6 +310,9 @@ internal object GlowStyle {
     private var slideFromBar = 0f
     private var slideStart = 0L
 
+    /** The tab row is coming into view from elsewhere (Home, Systems): its bar starts on the open tab, with no slide. */
+    fun jumpLibraryTabs() { slideCurrent = -1 }
+
     /** Where the library's pages stand on the screen (their top and height), so the Theatre lines its tab row up with theirs. */
     var libraryTop = -1
     var libraryHeight = -1

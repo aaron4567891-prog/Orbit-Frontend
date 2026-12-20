@@ -1042,6 +1042,8 @@ open class MainActivity : Activity() {
             return
         }
         closeShelf()
+        // Opened from Home, the tab row was not on screen, so its bar starts on the shelf.
+        if (!library) GlowStyle.jumpLibraryTabs()
         // The shelf lines its tab row up with the library's pages; opened from Home before any page has been
         // drawn, Home's place stands in for theirs, as both fill the same part of the screen.
         if (GlowStyle.libraryTop < 0) getSharedPreferences("glow_layout", MODE_PRIVATE).let { saved ->
@@ -1096,9 +1098,14 @@ open class MainActivity : Activity() {
             if (next < 0) allGames else !allGames && first != null && system == first
         closeShelf()
         if (already) return
-        if (next < 0) openAllGames()
-        else first?.let { systems.indexOf(it) }?.takeIf { it >= 0 }?.let { focusedSystemIndex = it; openSystem(it) }
+        // The shelf's tab row was on screen, so its bar slides along to the page it steps to.
+        steppingFromShelf = true
+        try {
+            if (next < 0) openAllGames()
+            else first?.let { systems.indexOf(it) }?.takeIf { it >= 0 }?.let { focusedSystemIndex = it; openSystem(it) }
+        } finally { steppingFromShelf = false }
     }
+    private var steppingFromShelf = false
 
     /**
      * The glow look's Settings tiles, named as on the front end it follows, each with the Orbit section it opens.
@@ -1156,6 +1163,8 @@ open class MainActivity : Activity() {
         deckPageOpen = false
         // Opening a game list from Systems: hold game videos until the game artwork is showing.
         if (!library) GameVideoGate.hold()
+        // Coming in from Home or Systems, the tab row was not on screen, so its bar starts on this system.
+        if (!library && !steppingFromShelf) GlowStyle.jumpLibraryTabs()
         rememberPage(PageDestination(0,true))
         activeTab = 0; selected = index; library = true
         gameCursor = 0

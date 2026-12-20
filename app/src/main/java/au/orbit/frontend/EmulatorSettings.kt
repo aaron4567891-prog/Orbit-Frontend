@@ -495,8 +495,12 @@ object EmulatorSettings {
             sidebarSelect(index)
             if (hold) sidebarTabs[index].requestFocus()
         }
-        /** Returns focus to the sidebar; false when this window has none. */
+        /**
+         * Returns focus to the sidebar; false when this window has none. Ember's tab bar never takes focus, as in
+         * Winhanced: only L1 and R1 move along it, so B leaves the settings instead.
+         */
         fun focusSidebar(): Boolean {
+            if (glassTabs) return false
             val tab = sidebarTabs.getOrNull(sidebarIndex) ?: return false
             holdSidebar = true
             allowSidebarFocus(true)
@@ -546,6 +550,7 @@ object EmulatorSettings {
                 // Leave the page only from its edge nearest the tabs, so grids and button rows still move inside it.
                 val next = focused?.focusSearch(if (glassTabs) android.view.View.FOCUS_UP else android.view.View.FOCUS_LEFT)
                 if (next != null && next !in sidebarTabs) return false
+                // Up from the first row stays there in Ember; its tab bar answers only to L1 and R1.
                 focusSidebar()
             }
             return true

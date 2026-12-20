@@ -3025,8 +3025,30 @@ open class MainActivity : Activity() {
          * away, as Winhanced does, while the list keeps the selection; A then moves into it. Any other row shows its
          * description there again.
          */
+        /**
+         * Closes the page open in Ember's panel where it stands, leaving the list as it is: its rows are the page's
+         * rows again. Selecting a row in the list does this, as in Winhanced, however the selection got there.
+         */
+        fun closePanelPage() {
+            clearEmbeddedPage()
+            returnFromSubpage = null
+            glassPanel()?.closeNested()
+            if (inPanel()) {
+                detail = listDetail
+                optionRows.clear()
+                optionRows.addAll((0 until listDetail.childCount).map(listDetail::getChildAt).filter { it.isFocusable })
+            }
+            listDetail.isFocusableInTouchMode = false
+        }
         fun selectedInList(row: View, opens: (() -> Unit)?) {
-            if (previewing || inPanel() || embeddedView != null || returnFromSubpage != null) return
+            if (previewing) return
+            if (inPanel() || embeddedView != null || returnFromSubpage != null) {
+                // Only a row of the list itself, chosen while the page in the panel no longer has the selection.
+                if (row.parent !== listDetail || glassPanel()?.hasFocus() == true || embeddedView?.hasFocus() == true) return
+                closePanelPage()
+                previewed = null
+                glassPanel()?.show(row)
+            }
             val panel = glassPanel() ?: return
             previewTask[0]?.let(row::removeCallbacks)
             if (opens == null) {

@@ -328,7 +328,8 @@ internal class DeckLibraryView(
         }
         if (glow) {
             // The tab bar fills the top here, so there is no clock; the glass strip names the buttons.
-            val hints = listOf(DeckStyle.Hint("X", "Search"), DeckStyle.Hint("Y", "Options"), DeckStyle.Hint("B", if (pageOpen) "Close" else "Back"), DeckStyle.Hint("A", if (pageOpen) "Play" else "Select"))
+            val hints = if (menuOpen) listOf(DeckStyle.Hint("Y", "Close"), DeckStyle.Hint("B", "Back"), DeckStyle.Hint("A", "Select"))
+                else listOf(DeckStyle.Hint("X", "Search"), DeckStyle.Hint("Y", "Options"), DeckStyle.Hint("B", if (pageOpen) "Close" else "Back"), DeckStyle.Hint("A", if (pageOpen) "Play" else "Select"))
             GlowStyle.drawFooter(canvas, w, h, paint, text, hints, density)
             return
         }
@@ -336,6 +337,33 @@ internal class DeckLibraryView(
         val hints = if (pageOpen) listOf(DeckStyle.Hint("X", "SEARCH"), DeckStyle.Hint("Y", "OPTIONS"), DeckStyle.Hint("A", "PLAY"), DeckStyle.Hint("B", "BACK"))
             else listOf(DeckStyle.Hint("X", "SEARCH"), DeckStyle.Hint("Y", "OPTIONS"), DeckStyle.Hint("A", "SELECT"), DeckStyle.Hint("B", "BACK"))
         DeckStyle.drawFooter(canvas, w, h, paint, text, hints)
+    }
+
+    /** True while the Y menu is open over the grid: the strip of hints names the menu's buttons. */
+    var menuOpen = false
+        set(value) { field = value; invalidate() }
+
+    /** True while the Y menu holds the selected cover up; its place in the grid stays empty meanwhile. */
+    var lifted = false
+        set(value) { field = value; invalidate() }
+
+    /**
+     * The selected cover as the grid draws it, and where it stands in the window, so the Y menu can lift it
+     * towards the screen. Null on a game's page, where no cover stands in the grid.
+     */
+    fun selectedCover(): Pair<Bitmap, RectF>? {
+        if (pageOpen || games.isEmpty() || width <= 0) return null
+        val grown = if (glow) 1.07f else 1.05f
+        val left = cardLeft(cursor); val top = cardTop(cursor) - scroll
+        val w = (cardWidth * grown).toInt().coerceAtLeast(1); val h = (cardHeight * grown).toInt().coerceAtLeast(1)
+        val image = runCatching { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
+        val canvas = Canvas(image)
+        canvas.scale(grown, grown)
+        canvas.translate(-left, -top)
+        drawCover(canvas, cursor, selected = false)
+        val place = IntArray(2).also(::getLocationInWindow)
+        val cx = place[0] + left + cardWidth / 2f; val cy = place[1] + top + cardHeight / 2f
+        return image to RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
     }
 
     private fun drawGrid(canvas: Canvas, w: Float, h: Float, screenTop: Float) {
@@ -366,7 +394,7 @@ internal class DeckLibraryView(
         val first = (((scroll + gridClip - gridTop) / rowPitch).toInt() - 1).coerceAtLeast(0) * columns
         val last = minOf(games.size - 1, ((scroll + gridBottom - gridTop) / rowPitch).toInt() * columns + columns - 1)
         for (index in first..last) if (index != cursor) drawCover(canvas, index, selected = false)
-        if (cursor in first..last) drawCover(canvas, cursor, selected = true)
+        if (cursor in first..last && !lifted) drawCover(canvas, cursor, selected = true)
         canvas.restore()
         releaseFarCovers(first, last)
         drawTabs(canvas, w, h)

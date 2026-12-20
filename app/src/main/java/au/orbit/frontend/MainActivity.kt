@@ -5181,7 +5181,14 @@ open class MainActivity : Activity() {
                 onGameScraped()
             }
         }
-        overlay = QuickMenuOverlay(this, theme, game.title, item?.let(::snapshot), null, from, actions, item, grow = item == null) {
+        // Ember's grid draws its covers itself: the selected one lifts from its place, which stays empty meanwhile.
+        val grid = deckLibrary?.takeIf { DeckStyle.glow(theme) && it.isShown }
+        val cover = grid?.selectedCover()
+        grid?.takeIf { cover != null }?.lifted = true
+        grid?.menuOpen = true
+        overlay = QuickMenuOverlay(this, theme, game.title, cover?.first ?: item?.let(::snapshot), null, cover?.second ?: from, actions, item,
+            grow = item == null && cover == null) {
+            grid?.lifted = false; grid?.menuOpen = false
             spinning.forEach { it.pauseSpin(false) }
             systemQuickMenu = null
             (activeGameWheel() ?: deckLibrary ?: gameList)?.requestFocus()

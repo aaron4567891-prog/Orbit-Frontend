@@ -46,8 +46,28 @@ internal class QuickMenuOverlay(
     private var pageTitle: String? = null
     private val pages = ArrayDeque<Page>()
     private var scroll = 0
-    /** The console look: a panel down the right edge, like a quick settings panel, in place of the lifted logo. */
-    private val deck = DeckStyle.active(theme)
+    /**
+     * The console look: a panel down the right edge, like a quick settings panel, in place of the lifted logo.
+     * Ember lifts the artwork towards the screen, as the other themes do.
+     */
+    private val deck = DeckStyle.active(theme) && !DeckStyle.glow(theme)
+    /** Ember: the panel and rows are drawn as its own glass, and its strip of button hints stays clear below. */
+    private val glow = DeckStyle.glow(theme)
+    private val density = activity.resources.displayMetrics.density
+    /** Ember: the artwork comes forward to the middle of the screen and the menu opens out beside it. */
+    private val beside = glow && logo != null
+    /** How far the menu is still shifted towards the artwork as it opens out (Ember); the frost behind follows it. */
+    private var shiftX = 0f
+
+    /** Where the artwork comes to rest in Ember: large, in the middle of the screen. */
+    private fun besideArt(): RectF {
+        val w = width.toFloat(); val h = height.toFloat()
+        val aspect = logo?.let { it.width / it.height.toFloat() } ?: 1f
+        val artHeight = minOf(h * 0.5f, w * 0.3f / aspect)
+        val artWidth = artHeight * aspect
+        val cy = h * (1f - GlowStyle.FOOTER) / 2f
+        return RectF(w / 2f - artWidth / 2f, cy - artHeight / 2f, w / 2f + artWidth / 2f, cy + artHeight / 2f)
+    }
     private val maxVisible get() = if (deck) deckVisible else 6
     private var battery = -1
     private var index = 0
@@ -201,10 +221,19 @@ internal class QuickMenuOverlay(
     private val itemHeight get() = height * 0.075f
     private fun headerHeight(title: String?) = if (title == null) 0f else itemHeight * 0.75f
     private val visibleCount get() = minOf(actions.size, maxVisible)
-    private val cornerRadius get() = height * 0.034f
+    private val cornerRadius get() = if (glow) 14 * density else height * 0.034f
 
     private fun menuBounds(title: String? = pageTitle, count: Int = visibleCount): RectF {
         val w = width.toFloat(); val h = height.toFloat()
+        if (beside) {
+            // Beside the artwork, level with its middle.
+            val art = besideArt()
+            val menuHeight = headerHeight(title) + itemHeight * count + itemHeight * 0.3f
+            val left = art.right + w * 0.03f
+            val right = minOf(w - w * 0.03f, left + w * 0.3f)
+            val top = (art.centerY() - menuHeight / 2f).coerceIn(h * 0.06f, maxOf(h * 0.06f, h * (1f - GlowStyle.FOOTER) - menuHeight - h * 0.02f))
+            return RectF(left, top, right, top + menuHeight)
+        }
         val menuWidth = w * if (w > h) 0.38f else 0.86f
         val top = h * if (w > h) 0.44f else 0.40f
         return RectF((w - menuWidth) / 2f, top, (w + menuWidth) / 2f,
@@ -261,16 +290,21 @@ internal class QuickMenuOverlay(
         val p = progress
         val w = width.toFloat(); val h = height.toFloat()
         // A light dim, so the screen stays visible behind the menu while settings change it.
-        canvas.drawColor(Color.argb((70 * p).toInt(), 0, 0, 0))
+        if (glow) {
+            // Ember's strip of button hints stays clear: it names this menu's buttons while it is open.
+            paint.style = Paint.Style.FILL; paint.color = Color.argb((70 * p).toInt(), 0, 0, 0)
+            canvas.drawRect(0f, 0f, w, h * (1f - GlowStyle.FOOTER), paint)
+        } else canvas.drawColor(Color.argb((70 * p).toInt(), 0, 0, 0))
 
         // The logo lifts from its place in the view towards the centre, growing as it comes forward.
         getLocationInWindow(location)
         val start = RectF(from.left - location[0], from.top - location[1], from.right - location[0], from.bottom - location[1])
         val aspect = if (logo != null) logo.width / logo.height.toFloat() else 4f
-        val targetHeight = if (grow) minOf(h * 0.2f, w * 0.44f / aspect) else start.height()
-        val targetWidth = if (grow) targetHeight * aspect else start.width()
+        val art = if (beside) besideArt() else null
+        val targetHeight = art?.height() ?: if (grow) minOf(h * 0.2f, w * 0.44f / aspect) else start.height()
+        val targetWidth = art?.width() ?: if (grow) targetHeight * aspect else start.width()
         // Above the menu, but never off the top of the screen for tall artwork.
-        val targetCentreY = maxOf(menuBounds().top - h * 0.05f - targetHeight / 2f, targetHeight / 2f + h * 0.02f)
+        val targetCentreY = art?.centerY() ?: maxOf(menuBounds().top - h * 0.05f - targetHeight / 2f, targetHeight / 2f + h * 0.02f)
         val cx = lerp(start.centerX(), w / 2f, p); val cy = lerp(start.centerY(), targetCentreY, p)
         val lw = lerp(start.width(), targetWidth, p); val lh = lerp(start.height(), targetHeight, p)
         logoRect.set(cx - lw / 2f, cy - lh / 2f, cx + lw / 2f, cy + lh / 2f)
@@ -299,10 +333,11 @@ internal class QuickMenuOverlay(
             canvas.drawText(title, cx, cy - (textPaint.ascent() + textPaint.descent()) / 2f, textPaint)
         }
 
-        // Options slide up beneath it on a glass panel, matching the Systems panel.
-        val rise = (1f - p) * h * 0.06f
+        // Options slide up beneath it on a glass panel, matching the Systems panel. In Ember they open out to its side.
+        val rise = if (beside) 0f else (1f - p) * h * 0.06f
+        shiftX = if (beside) -(1f - p) * w * 0.06f else 0f
         canvas.save()
-        canvas.translate(0f, rise)
+        canvas.translate(shiftX, rise)
         val menu = panelBounds()
         drawGlass(canvas, menu, p, rise)
         canvas.save()
@@ -326,6 +361,7 @@ internal class QuickMenuOverlay(
 
     /** Frosted glass: the softened screen behind, the panel colour over it, light across it and a soft shadow. */
     private fun drawGlass(canvas: Canvas, menu: RectF, p: Float, rise: Float) {
+        if (glow) { drawGlowGlass(canvas, menu, p, rise); return }
         val h = height.toFloat()
         val radius = cornerRadius
         shadowPaint.style = Paint.Style.FILL
@@ -372,6 +408,36 @@ internal class QuickMenuOverlay(
         paint.style = Paint.Style.FILL
     }
 
+    /**
+     * Ember's glass panel, as its settings panel is drawn: the softened screen behind, washed with Ember's background
+     * so it reads as one of its panels, then a faint white glass and a fine light edge.
+     */
+    private fun drawGlowGlass(canvas: Canvas, menu: RectF, p: Float, rise: Float) {
+        val radius = cornerRadius
+        shadowPaint.style = Paint.Style.FILL
+        shadowPaint.color = Color.argb((255 * p).toInt(), 0, 0, 0)
+        shadowPaint.setShadowLayer(radius * 1.6f, 0f, radius * 0.4f, Color.argb((110 * p).toInt(), 0, 0, 0))
+        canvas.drawRoundRect(menu, radius, radius, shadowPaint)
+        canvas.save()
+        clip.reset(); clip.addRoundRect(menu, radius, radius, android.graphics.Path.Direction.CW)
+        canvas.clipPath(clip)
+        frost?.let { image ->
+            getLocationInWindow(location)
+            rect.set(frostRect); rect.offset(-location[0] - shiftX, -location[1] - rise)
+            paint.alpha = (255 * p).toInt()
+            canvas.drawBitmap(image, null, rect, paint)
+            paint.alpha = 255
+        }
+        val base = theme.background
+        canvas.drawColor(Color.argb(((if (frost == null) 245 else 175) * p).toInt(), Color.red(base), Color.green(base), Color.blue(base)))
+        canvas.drawColor(Color.argb((40 * p).toInt(), 255, 255, 255))
+        canvas.restore()
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = density
+        paint.color = Color.argb((56 * p).toInt(), 255, 255, 255)
+        canvas.drawRoundRect(menu, radius, radius, paint)
+        paint.style = Paint.Style.FILL
+    }
+
     /** One page's title and rows, shifted sideways by [dx]. A row's value (after " · ") sits at its right edge. */
     private fun drawPage(canvas: Canvas, title: String?, rows: List<Action>, selected: Int, first: Int, dx: Float, alpha: Float) {
         val h = height.toFloat()
@@ -381,7 +447,7 @@ internal class QuickMenuOverlay(
         val radius = cornerRadius * 0.55f
         textPaint.textAlign = Paint.Align.LEFT
         title?.let { header ->
-            textPaint.color = theme.muted; textPaint.alpha = (255 * a).toInt()
+            textPaint.color = if (glow) GlowStyle.ink(170) else theme.muted; textPaint.alpha = (Color.alpha(textPaint.color) * a).toInt()
             textPaint.textSize = h * 0.026f
             canvas.drawText(header, menu.left + h * 0.03f + dx, menu.top + headerHeight(title) * 0.72f, textPaint)
         }
@@ -391,7 +457,17 @@ internal class QuickMenuOverlay(
             val i = first + row
             val action = rows.getOrNull(i) ?: return@forEachIndexed
             val chosen = i == selected
-            if (chosen) {
+            if (glow) {
+                // Ember's settings rows: faint glass, the chosen one brighter and outlined in the accent.
+                val r = 10 * density
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(((if (chosen) 66 else 34) * a).toInt(), 255, 255, 255)
+                canvas.drawRoundRect(item, r, r, paint)
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = (if (chosen) 2 else 1) * density
+                paint.color = if (chosen) DeckStyle.withAlpha(DeckStyle.ACCENT, (255 * a).toInt()) else Color.argb((48 * a).toInt(), 255, 255, 255)
+                canvas.drawRoundRect(item, r, r, paint)
+                paint.style = Paint.Style.FILL
+            } else if (chosen) {
                 paint.style = Paint.Style.FILL
                 paint.color = theme.accent; paint.alpha = (70 * a).toInt()
                 canvas.drawRoundRect(item, radius, radius, paint)
@@ -408,15 +484,15 @@ internal class QuickMenuOverlay(
             if (value != null) {
                 val shown = android.text.TextUtils.ellipsize(value, textPaint, item.width() * 0.5f,
                     android.text.TextUtils.TruncateAt.END).toString()
-                textPaint.color = if (chosen) theme.text else theme.muted
-                textPaint.alpha = ((if (chosen) 200 else 190) * a).toInt()
+                textPaint.color = if (glow) GlowStyle.ink() else if (chosen) theme.text else theme.muted
+                textPaint.alpha = ((if (glow) 170 else if (chosen) 200 else 190) * a).toInt()
                 textPaint.textAlign = Paint.Align.RIGHT
                 canvas.drawText(shown, item.right - pad, baseline, textPaint)
                 textPaint.textAlign = Paint.Align.LEFT
                 room -= textPaint.measureText(shown) + pad
             }
-            textPaint.color = if (chosen) theme.text else theme.muted
-            textPaint.alpha = (255 * a).toInt()
+            textPaint.color = if (glow) GlowStyle.ink() else if (chosen) theme.text else theme.muted
+            textPaint.alpha = ((if (glow && !chosen) 215 else 255) * a).toInt()
             val shownName = android.text.TextUtils.ellipsize(name, textPaint, room.coerceAtLeast(0f),
                 android.text.TextUtils.TruncateAt.END).toString()
             canvas.drawText(shownName, item.left + pad, baseline, textPaint)

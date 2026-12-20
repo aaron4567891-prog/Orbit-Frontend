@@ -4908,6 +4908,17 @@ open class MainActivity : Activity() {
 
     private fun homeSystems() = browsingSystems.filter { it != retroAchievementsSystem && !SystemTiles.isTile(it) }
 
+    /** The player's own recent games, systems and library, so the theme gallery's pictures show them. */
+    internal fun themeSamples(): ThemeSamples? {
+        val recent = homeRecent()
+        val shown = homeSystems().filter { (pages[it.id]?.games?.size ?: 0) > 0 }
+        val first = recent.firstOrNull() ?: shown.firstNotNullOfOrNull { spec -> pages[spec.id]?.games?.firstOrNull()?.let { spec to it } }
+            ?: return null
+        val spec = first.first
+        return ThemeSamples(recent.ifEmpty { listOf(first) }, shown.ifEmpty { listOf(spec) }, { pages[it.id]?.games?.size ?: 0 },
+            spec, pages[spec.id]?.games.orEmpty().take(60), gameLogos, glowSettings.map { it.first }, shelfApps(0).size)
+    }
+
     /** Ember's Home in each layout in turn, drawn from the real recent games, for the Home layout setting. */
     private fun homeLayoutReel(): View = HomeLayoutReel(this, GlowHomeView(this, OrbitThemes.current(), homeRecent(), homeSystems(), gameLogos,
         { pages[it.id]?.games?.size ?: 0 }, glowSettings.map { it.first }, 0,

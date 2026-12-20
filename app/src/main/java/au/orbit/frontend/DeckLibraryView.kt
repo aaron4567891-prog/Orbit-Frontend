@@ -107,6 +107,9 @@ internal class DeckLibraryView(
         postDelayed(settle, SETTLE_MS)
     }
 
+    /** Drawn off screen (a theme's preview): asks for the selected game's fan art, as showing on screen would. */
+    fun prepareOffscreen() = loadFanart.run()
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         removeCallbacks(tick)

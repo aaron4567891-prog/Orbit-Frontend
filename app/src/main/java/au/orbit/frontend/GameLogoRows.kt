@@ -25,9 +25,19 @@ class GameLogoRows(private val context:Context) {
     private val pendingTasks = LinkedBlockingDeque<Runnable>()
     private val worker = ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS, pendingTasks)
     private val handler=Handler(Looper.getMainLooper())
-    private val cache=object:LruCache<ArtworkKey,Artwork>(24*1024*1024) {
+    /**
+     * Decoded covers and logos, sized to the device's memory so a whole system's grid stays loaded when it is
+     * left and opened again: a large system's covers come to around 100 MB. Fanart and screenshots are far larger and keep a cache of their own, so looking
+     * through a few games' backgrounds never pushes the covers out.
+     */
+    // The heap limit, read without the context: rows are made while their activity is still being built.
+    private val memoryMb=(Runtime.getRuntime().maxMemory()/(1024*1024)).toInt()
+    private val rowCache=artworkCache((memoryMb/2).coerceIn(24,192))
+    private val backgroundCache=artworkCache((memoryMb/12).coerceIn(12,40))
+    private fun artworkCache(megabytes:Int)=object:LruCache<ArtworkKey,Artwork>(megabytes*1024*1024) {
         override fun sizeOf(key:ArtworkKey,value:Artwork)=value.bitmap.allocationByteCount
     }
+    private fun cache(key:ArtworkKey)=if(key.mediaType in backgroundTypes)backgroundCache else rowCache
     private val missing=mutableSetOf<ArtworkKey>()
     private class PendingArtwork {
         lateinit var task: Runnable
@@ -45,12 +55,21 @@ class GameLogoRows(private val context:Context) {
         cancelPreload()
         generation++
         pendingTasks.clear()
-        cache.evictAll()
+        rowCache.evictAll()
+        backgroundCache.evictAll()
+        // Artwork has changed (a scrape, a transfer, a picture chosen): the saved copies go with the decoded ones.
+        saver.execute { savedDir.deleteRecursively() }
         missing.clear()
         waiting.clear()
         requests.clear()
     }
-    fun destroy() { clear();worker.shutdownNow() }
+    fun destroy() { cancelPreload();generation++;pendingTasks.clear();rowCache.evictAll();backgroundCache.evictAll();worker.shutdownNow();saver.shutdown() }
+    /** When Android is short of memory while Orbit waits behind a game, gives most of the decoded artwork back. */
+    fun trim(level:Int) {
+        if(level<android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE)return
+        backgroundCache.evictAll()
+        rowCache.trimToSize(if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE)0 else rowCache.maxSize()/4)
+    }
     internal fun cancelPreload() {
         preloadGeneration++
         pendingPreload?.let(handler::removeCallbacks)
@@ -72,7 +91,7 @@ class GameLogoRows(private val context:Context) {
             fun next() {
                 while(ticket==preloadGeneration && games.hasNext() && warmedBytes<20*1024*1024) {
                     val key=ArtworkKey(location,GameCustomArtwork.group(system,games.next()),mediaType,fallback,spinDiscs)
-                    val cached=cache.get(key)
+                    val cached=cache(key).get(key)
                     if(cached!=null) {
                         warmedBytes+=cached.bitmap.allocationByteCount
                         continue
@@ -143,7 +162,7 @@ class GameLogoRows(private val context:Context) {
             spinView?.showDisc(artwork?.disc?.takeIf { spinDiscs })
             onArtworkPending?.invoke(false)
         }
-        cache.get(key)?.let { display(it);return }
+        cache(key).get(key)?.let { display(it);return }
         if(key in missing) { display(null);return }
         val awaitingArtwork=image.drawable==null
         if(!showTitleWhileLoading && awaitingArtwork)text.visibility=View.INVISIBLE
@@ -163,9 +182,25 @@ class GameLogoRows(private val context:Context) {
     internal fun artwork(system: SystemSpec, game: Game, mediaType: String, fallbackMediaType: String?, owner: Any, done: (Bitmap?) -> Unit) {
         release(owner)
         val key = ArtworkKey(UserDataStore.location(context), GameCustomArtwork.group(system, game), mediaType, fallbackMediaType, false)
-        cache.get(key)?.let { done(it.bitmap); return }
+        cache(key).get(key)?.let { done(it.bitmap); return }
         if (key in missing) { done(null); return }
         request(key, owner) { done(it?.bitmap) }
+    }
+
+    private val warming = ArrayList<Any>()
+    /**
+     * Loads [games]' pictures meanwhile, behind anything already asked for, so a page about to be opened (the
+     * library's next tab) has them in place. A newer call replaces the games still waiting from the last one.
+     */
+    internal fun warm(games: List<Pair<SystemSpec, Game>>, mediaType: String, fallbackMediaType: String?) {
+        warming.forEach(::release); warming.clear()
+        val location = UserDataStore.location(context)
+        for ((system, game) in games) {
+            val key = ArtworkKey(location, GameCustomArtwork.group(system, game), mediaType, fallbackMediaType, false)
+            if (cache(key).get(key) != null || key in missing) continue
+            val owner = Any().also(warming::add)
+            request(key, owner) {}
+        }
     }
 
     /** Drops [owner]'s waiting request. */
@@ -202,7 +237,7 @@ class GameLogoRows(private val context:Context) {
                 if (waiting[key] !== pending) return@post
                 waiting.remove(key)
                 val artwork = result.getOrNull()
-                if (artwork != null) cache.put(key, artwork) else if (result.isSuccess) missing.add(key)
+                if (artwork != null) cache(key).put(key, artwork) else if (result.isSuccess) missing.add(key)
                 pending.listeners.keys.forEach(requests::remove)
                 pending.listeners.values.forEach { it(artwork) }
             }
@@ -212,6 +247,9 @@ class GameLogoRows(private val context:Context) {
     }
 
     private fun load(key:ArtworkKey):Artwork? {
+        // A copy saved on an earlier run shows at once, without reading the game's record first; the record is
+        // checked afterwards, and a copy it no longer matches is dropped for next time.
+        fromSaved(key)?.let { return it }
         val hidden = GameCustomArtwork.removed(key.group, OrbitThemeArtwork.artworkScreen(context))
         fun visibleTypes(mediaType: String): List<String> {
             val role = when (mediaType) {
@@ -229,15 +267,19 @@ class GameLogoRows(private val context:Context) {
         val best=types.firstOrNull() ?: return null
         val remaining=types.drop(1)
         val alternatives=mutableListOf<Pair<String,String>>()
+        val stamps=HashMap<String,Int>()
         fun find(type:String,files:List<Pair<String,String>>)=files.firstNotNullOfOrNull { (kind,path) ->
             if(kind!=type || path.isBlank())null
-            else runCatching { decode(key.group,path,key.detectDisc && key.mediaType=="physicalmedia" && type in preferred,
-                if(key.mediaType in backgroundTypes)1600 else 700) }.getOrNull()
+            else runCatching { decode(key,path,key.detectDisc && key.mediaType=="physicalmedia" && type in preferred,
+                if(key.mediaType in backgroundTypes)1600 else 700, stamps[path] ?: 0) }.getOrNull()
         }
         for(bytes in UserDataStore.readScrapedRecords(context,key.group)) {
             val record=runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
             if (!ScrapedMediaPlatform.matches(record, key.group.substringBefore('/'))) continue
             val files=ScraperClient.objects(record.opt("files")).map { it.optString("type") to it.optString("file") }
+            // The record each picture came from, so a picture scraped or chosen again is never taken from a saved copy.
+            val stamp=bytes.contentHashCode()
+            files.forEach { (_,path) -> stamps.putIfAbsent(path,stamp) }
             find(best,files)?.let { return it }
             files.filterTo(alternatives) { it.first in remaining }
         }
@@ -247,13 +289,76 @@ class GameLogoRows(private val context:Context) {
     /** Media shown across the screen, decoded larger than wheel and tile artwork. */
     private val backgroundTypes=setOf("fanart","screenshot")
 
-    private fun decode(group:String,path:String,physicalMedia:Boolean,maxSize:Int=700):Artwork? {
+    private fun decodeSource(group:String,path:String,maxSize:Int):Bitmap? {
         val bytes=UserDataStore.readScraped(context,group,path) ?: return null
         val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
         BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
         var sample=1
         while(bounds.outWidth/sample>maxSize || bounds.outHeight/sample>maxSize)sample*=2
-        val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply { inSampleSize=sample }) ?: return null
+        return BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply { inSampleSize=sample })
+    }
+
+    /**
+     * Every picture once decoded is also kept small in Orbit's own storage, so after Orbit restarts the covers and
+     * fan art come from there: a fraction of the size, and without reading the full images from the media folder.
+     */
+    private val savedDir by lazy { java.io.File(context.cacheDir,"artwork-saved") }
+    private val saver = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it,"artwork-saver").apply { isDaemon=true; priority=Thread.MIN_PRIORITY } }
+    private var savedTrimmed=false
+    private fun savedCopy(key:ArtworkKey):java.io.File {
+        val digest=java.security.MessageDigest.getInstance("SHA-1")
+            .digest("${key.location}|${key.group}|${key.mediaType}|${key.fallbackMediaType}|${key.detectDisc}".toByteArray())
+        return java.io.File(savedDir,digest.joinToString("") { "%02x".format(it) })
+    }
+    private fun fromSaved(key:ArtworkKey):Artwork? {
+        val saved=savedCopy(key).takeIf { it.isFile } ?: return null
+        val meta=runCatching { java.io.File(saved.path+".m").readText().lines() }.getOrNull()?.takeIf { it.size>=3 } ?: return null
+        val bitmap=runCatching { BitmapFactory.decodeFile(saved.path) }.getOrNull() ?: return null
+        saver.execute { checkSaved(key,saved,meta[0],meta[1].toIntOrNull()) }
+        return artwork(bitmap,meta[2]=="1")
+    }
+    private val checked=HashSet<String>()
+    /** Drops a saved copy whose picture is no longer the game's: the record it came from has changed or gone. */
+    private fun checkSaved(key:ArtworkKey,saved:java.io.File,path:String,stamp:Int?) {
+        if(!checked.add(saved.name))return
+        runCatching {
+            val current=UserDataStore.readScrapedRecords(context,key.group).any { bytes ->
+                bytes.contentHashCode()==stamp && runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()?.let { record ->
+                    ScrapedMediaPlatform.matches(record,key.group.substringBefore('/')) &&
+                        ScraperClient.objects(record.opt("files")).any { it.optString("file")==path }
+                } == true
+            }
+            if(!current) { saved.delete(); java.io.File(saved.path+".m").delete() }
+        }
+    }
+    private fun keepCopy(file:java.io.File,bitmap:Bitmap,meta:String) = saver.execute {
+        runCatching {
+            if(!savedTrimmed) { savedTrimmed=true; trimSaved() }
+            savedDir.mkdirs()
+            val part=java.io.File(savedDir,file.name+".part")
+            part.outputStream().buffered().use {
+                // Covers with see-through edges (3D boxes, discs) keep them; the rest are stored as JPEG.
+                if(bitmap.hasAlpha())bitmap.compress(Bitmap.CompressFormat.PNG,100,it)
+                else bitmap.compress(Bitmap.CompressFormat.JPEG,92,it)
+            }
+            if(!part.renameTo(file))part.delete()
+            else java.io.File(file.path+".m").writeText(meta)
+        }
+    }
+    /** Keeps the saved copies under about 300 MB, the oldest going first. */
+    private fun trimSaved() {
+        java.io.File(context.cacheDir,"artwork").deleteRecursively()
+        val files=savedDir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: return
+        var total=files.sumOf { it.length() }
+        for(file in files) { if(total<=300L*1024*1024 && file.name.endsWith(".part").not())continue; total-=file.length(); file.delete() }
+    }
+
+    private fun decode(key:ArtworkKey,path:String,physicalMedia:Boolean,maxSize:Int,stamp:Int):Artwork? {
+        val bitmap=decodeSource(key.group,path,maxSize) ?: return null
+        keepCopy(savedCopy(key),bitmap,listOf(path,stamp,if(physicalMedia)1 else 0).joinToString(System.lineSeparator()))
+        return artwork(bitmap,physicalMedia)
+    }
+    private fun artwork(bitmap:Bitmap,physicalMedia:Boolean):Artwork {
         val disc=if(physicalMedia && bitmap.hasAlpha()) {
             DiscArtwork.center(bitmap.width,bitmap.height) { x,y -> bitmap.getPixel(x,y) ushr 24 }
         } else null

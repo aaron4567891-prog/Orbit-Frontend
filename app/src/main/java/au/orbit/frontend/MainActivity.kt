@@ -1007,6 +1007,19 @@ open class MainActivity : Activity() {
     private val glowLeadTabs = listOf("All Games", "Theatre", "PS Remote Play")
 
     /**
+     * The covers on the first screen of the systems either side of the open tab, loaded while it is shown, so
+     * L1 or R1 opens the next one with its covers already in place. From All Games, the first system is next.
+     */
+    private fun warmNeighbourTabs() {
+        val at = if (allGames) -1 else populated.indexOf(system)
+        val picks = listOf(at + 1, at - 1).mapNotNull(populated::getOrNull).flatMap { spec ->
+            pages[spec.id]?.games.orEmpty().take(NEIGHBOUR_COVERS).map { spec to it }
+        }
+        gameLogos.warm(picks, "cover", "3dbox")
+    }
+    private val NEIGHBOUR_COVERS = 24
+
+    /**
      * The open shelf of apps (the Theatre or PS Remote Play) and which it is. It lies over the page in Orbit's own
      * window, so moving between it and the library's other tabs changes the screen in one frame, as moving between
      * systems does. Presses reach it through the page underneath.
@@ -1570,6 +1583,7 @@ open class MainActivity : Activity() {
         DualScreenCoordinator.detach(this)
         super.onStop()
     }
+    override fun onTrimMemory(level: Int) { super.onTrimMemory(level); gameLogos.trim(level) }
     override fun onDestroy() { HolidaySnow.remove(this);systemArtworkSelection.clear();remoteSettingsDialog?.dismiss();systemsMusic.destroy();mediaTransferPanel?.destroy();scraperSettingsPanel?.destroy();themeBackdrop?.destroy();gamePreloader?.destroy();importedSystems?.destroy();importedScene?.destroy();gameLogos.destroy();companionPanel?.destroy();if(showingCompanion)DualScreenCoordinator.panelDestroyed(this);colorfulSystems?.destroy(); artworkPanel?.destroy(); discardPreparedArtwork(); appsPanel?.destroy(); skipStartup.set(true); generation++; libraryRefreshWorker.shutdownNow();worker.shutdownNow();retroAchievementsWorker.shutdownNow(); super.onDestroy() }
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     /** Gives text drawn in one of the old colours the new one in its place (keyed by colour, alpha kept). */
@@ -4892,6 +4906,8 @@ open class MainActivity : Activity() {
 
     private fun showDeckLibrary(view: DeckLibraryView) {
         deckLibrary = view
+        // After the open tab has asked for its own covers, so the next tabs' wait behind them.
+        view.postDelayed({ if (deckLibrary === view) warmNeighbourTabs() }, 300)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(DeckStyle.LIBRARY_BOTTOM)

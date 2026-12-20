@@ -150,6 +150,10 @@ internal class GlowHomeView(
     private inner class Art(val media: String, val fallback: String?) {
         private val bitmaps = HashMap<Int, Bitmap?>()
         private val owners = HashMap<Int, Any>()
+        /** The games whose request has answered, with a picture or without one. */
+        private val answered = HashSet<Int>()
+        /** Whether [index]'s picture has been asked for and has not answered yet. */
+        fun loading(index: Int) = index in bitmaps && index !in answered
         operator fun get(index: Int): Bitmap? {
             if (index !in recent.indices) return null
             if (index !in bitmaps) {
@@ -158,6 +162,7 @@ internal class GlowHomeView(
                 val (spec, game) = recent[index]
                 artwork.artwork(spec, game, media, fallback, owner) { bitmap ->
                     bitmaps[index] = bitmap
+                    answered += index
                     invalidate()
                     if (!below && index == top) updateBackground()
                 }
@@ -542,6 +547,10 @@ internal class GlowHomeView(
             system != null -> hero(system)
             else -> null
         }
+        if (!below) for (next in intArrayOf(top + 1, top - 1)) { wides[next]; logos[next] }
+        // The game's fan art still on its way: the picture already up stays until it comes, then fades straight
+        // into it, so nothing flashes between the two games.
+        if (wide == null && !below && top < recent.size && wides.loading(top) && sharp != null) return
         showBackground(wide ?: if (!below && top < recent.size) covers[top] else null, wide != null,
             system?.takeIf { wide != null && wide === hero(system) })
     }

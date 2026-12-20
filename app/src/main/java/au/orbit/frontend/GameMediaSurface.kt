@@ -15,7 +15,7 @@ internal class GameMediaSurface(context:Context,val content:View, audioPriority:
         const val ART_CROSSFADE_KEY="topArtCrossfade"
         const val ART_CROSSFADE_MS=220
         /** In Ember, how long the fan art shows before the game's video fades in over it. */
-        const val VIDEO_AFTER_POSTER_MS=2000L
+        const val VIDEO_AFTER_POSTER_MS=1000L
         fun artCrossfadeEnabled(view: TransitionSettings.View) = TransitionSettings.flag(ART_CROSSFADE_KEY, view)
     }
     private val backdrop=GameMediaBackground(context)
@@ -82,6 +82,11 @@ internal class GameMediaSurface(context:Context,val content:View, audioPriority:
                 video.show(next, wait)
             }
         }
+    }
+    /** Shows [still] (last time's picture of the game Home opens on) until that game's own media arrives; null drops it. */
+    fun seed(still: Bitmap?) {
+        backdrop.seed = still
+        if (still != null) show(backdrop, null)
     }
     fun pause() { video.stop();playing=null }
     fun setWheelScrolling(scrolling: Boolean) = video.setWheelScrolling(scrolling)

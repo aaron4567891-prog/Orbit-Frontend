@@ -28,10 +28,23 @@ class CompanionPanel(private val activity:MainActivity) {
     }
     fun finishVideoPreview() { artwork?.finishVideoPreview() }
 
+    /** Which game last time's still on the bottom screen is of, while it shows. */
+    private var seededGroup: String? = null
+
+    /** Keeps the still of the game Ember's Home opens on (the most recent game), for the next start. */
+    private fun keepPoster(media: Map<String, android.graphics.Bitmap>) {
+        if (!OrbitPalette.glass) return
+        val poster = media[GameMediaBackground.POSTER] ?: return
+        val (spec, game) = DualScreenCoordinator.mediaSelection() ?: return
+        val first = GameShortcuts.recent().firstOrNull() ?: return
+        if (first.systemId != spec.id || first.uri != game.uri.toString()) return
+        BottomPoster.save(activity, GameCustomArtwork.group(spec, game), poster)
+    }
+
     private fun prepareArtwork():GameArtworkPanel = artwork ?: GameArtworkPanel(
         activity,coverOnly=true, audioPriority = 0, mediaMode="screen"
     ).also {
-        it.backgroundMediaChanged=view::update
+        it.backgroundMediaChanged={ media, video, hide -> view.update(media, video, hide); keepPoster(media) }
         it.backgroundMediaPaused=view::pause
         mediaHost.addView(it.view,FrameLayout.LayoutParams(-1,-1))
         artwork=it
@@ -48,7 +61,9 @@ class CompanionPanel(private val activity:MainActivity) {
             browse.visibility=if(selected!=null)android.view.View.VISIBLE else android.view.View.GONE
             if(selected!=null)browse.show(selected,refresh) else {
                 browse.clear()
-                view.showBrowse(OrbitThemeArtwork.background(activity))
+                // While Orbit loads, last time's still of the game Home opens on stays; after that, the theme.
+                if (seededGroup != null && !DualScreenCoordinator.libraryShown()) view.seed(seededStill)
+                else { dropSeed(); view.showBrowse(OrbitThemeArtwork.background(activity)) }
             }
             mediaHost.visibility=android.view.View.GONE
             // No placeholder while Orbit is loading (the theme is not known yet), nor in Ember at all:
@@ -87,6 +102,8 @@ class CompanionPanel(private val activity:MainActivity) {
 
     internal fun showGame(system:SystemSpec,game:Game,refresh:Boolean=false) {
         if(!mediaActive)return
+        // Last time's still belongs to one game; any other drops it.
+        if (seededGroup != null && seededGroup != GameCustomArtwork.group(system, game)) dropSeed()
         view.prepareGameView()
         browse.visibility=android.view.View.GONE
         val panel=prepareArtwork()
@@ -128,6 +145,14 @@ class CompanionPanel(private val activity:MainActivity) {
         content.addView(browse,LinearLayout.LayoutParams(-1,0,1f))
         browse.visibility=android.view.View.GONE
         bottomControls?.let { content.addView(it,LinearLayout.LayoutParams(-1,-2)) }
+    }
+    private var seededStill: android.graphics.Bitmap? = null
+    private fun dropSeed() { if (seededGroup == null) return; seededGroup = null; seededStill = null; view.seed(null) }
+    init {
+        // The bottom screen shows the game Home will open on from the moment Orbit starts.
+        if (OrbitThemeArtwork.screen(activity) == "bottom") BottomPoster.load(activity)?.let { (group, still) ->
+            seededGroup = group; seededStill = still; view.seed(still)
+        }
     }
     internal fun refreshBottomControls() { bottomControls?.refresh() }
     fun start() { mediaActive=true;handler.removeCallbacks(update);handler.post(update) }

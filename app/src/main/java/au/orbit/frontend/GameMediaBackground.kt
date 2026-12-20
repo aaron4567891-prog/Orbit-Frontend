@@ -28,10 +28,13 @@ internal class GameMediaBackground(private val context:Context):Drawable() {
     private val artworkPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val createdAt = android.os.SystemClock.uptimeMillis()
     private var shownArtwork = false
+    /** Last time's still of the game Home opens on, shown until this game's own media arrives. */
+    var seed: Bitmap? = null
+        set(value) { if (field !== value) { field = value; invalidateSelf() } }
     private fun currentBitmap():Bitmap? {
         val custom=media[GameCustomArtwork.HERO]
         if(custom==null && mode=="off")return null
-        return custom ?: media[mode] ?: media[POSTER].takeIf { mode == "videos" }
+        return custom ?: media[mode] ?: media[POSTER].takeIf { mode == "videos" } ?: seed
     }
     private fun isPhysicalMedia() = mode == "physicalmedia" && GameCustomArtwork.HERO !in media
     /** True once game artwork, not the theme fallback, is the background. */
@@ -41,6 +44,8 @@ internal class GameMediaBackground(private val context:Context):Drawable() {
 
     fun update(media: Map<String, Bitmap>) {
         syncSettings()
+        // The game's own media has arrived: last time's still is done with.
+        if (media.isNotEmpty()) seed = null
         val before=currentBitmap()
         val wasPhysicalMedia = isPhysicalMedia()
         this.media = media

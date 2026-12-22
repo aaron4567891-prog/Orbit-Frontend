@@ -681,7 +681,7 @@ internal class GlowHomeView(
             GlowStyle.drawFooter(canvas, w, h, paint, text, if (moving) listOf(DeckStyle.Hint("A", "Place")) else listOfNotNull(
                 if (!below && top < recent.size) DeckStyle.Hint("START", "Play") else null,
                 if (below && tileCount(tab) > 1) DeckStyle.Hint("Y", "Move") else null,
-                DeckStyle.Hint("X", "Search"), DeckStyle.Hint("A", "Select")), density)
+                DeckStyle.Hint("SELECT+X", "Search"), DeckStyle.Hint("A", "Select")), density)
             if (layer >= 0) canvas.restoreToCount(layer)
         }
         DeckStyle.drawStatus(context, canvas, w, h, paint, text, battery, density, pill = true)

@@ -332,7 +332,7 @@ internal class DeckLibraryView(
         if (glow) {
             // The tab bar fills the top here, so there is no clock; the glass strip names the buttons.
             val hints = if (menuOpen) listOf(DeckStyle.Hint("Y", "Close"), DeckStyle.Hint("B", "Back"), DeckStyle.Hint("A", "Select"))
-                else listOf(DeckStyle.Hint("X", "Search"), DeckStyle.Hint("Y", "Options"), DeckStyle.Hint("B", if (pageOpen) "Close" else "Back"), DeckStyle.Hint("A", if (pageOpen) "Play" else "Select"))
+                else listOf(DeckStyle.Hint("SELECT+X", "Search"), DeckStyle.Hint("Y", "Options"), DeckStyle.Hint("B", if (pageOpen) "Close" else "Back"), DeckStyle.Hint("A", if (pageOpen) "Play" else "Select"))
             GlowStyle.drawFooter(canvas, w, h, paint, text, hints, density)
             return
         }

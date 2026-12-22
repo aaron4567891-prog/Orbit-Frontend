@@ -4658,8 +4658,17 @@ open class MainActivity : Activity() {
         return super.dispatchTouchEvent(event)
     }
 
+    /** Select is held down, for Select + X (search). */
+    private var selectHeld = false
+    /** Select was used with another button, so letting it go does nothing of its own. */
+    private var selectChord = false
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (showingCompanion) return DualScreenCoordinator.dispatchCompanionKey(this, event)
+        if (event.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { selectHeld = true; selectChord = false }
+            else if (event.action == KeyEvent.ACTION_UP) selectHeld = false
+        }
         // Nothing behind the opening is pressed while it plays. Once it has, buttons work again (B still stops a slow
         // start's wait for storage, say) even if it stays up until the library is ready.
         if (opening?.playing == true) return true
@@ -4737,9 +4746,9 @@ open class MainActivity : Activity() {
         if(ready && activeTab==0 && library && event.keyCode==KeyEvent.KEYCODE_BUTTON_X &&
             startMenu?.isShowing!=true && activeSplitTileMenu()?.isOpen!=true) {
             if(activeSplitTileMenu()?.shortcutSelected==true)return true
-            // The console look's library has no other artwork to step through, so X searches.
+            // The console look's library has no other artwork to step through: Select + X searches.
             if (deckLibrary != null) {
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) showGameSearch()
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && selectHeld) { selectChord = true; showGameSearch() }
                 return true
             }
             if (OrbitThemes.current().id != OrbitThemes.SPLIT_THEME) {
@@ -4772,7 +4781,7 @@ open class MainActivity : Activity() {
                 runCatching { UserDataStore.put(this,"settings",systemsAppearanceKey,next.savedName ?: next.name) }
                     .onSuccess { render() }.onFailure(::showDataError)
             } else if(event.action==KeyEvent.ACTION_UP && !event.isCanceled && !scanning && (homeView!=null || glowHome!=null) &&
-                OrbitThemes.current().systemsView!=null) showGameSearch()
+                OrbitThemes.current().systemsView!=null && selectHeld) { selectChord = true; showGameSearch() }
             return true
         }
         // On the glow look's Home the shoulders switch its own tabs.
@@ -5201,7 +5210,7 @@ open class MainActivity : Activity() {
         return GameShortcuts.recent().mapNotNull { entry ->
             val spec = byId[entry.systemId] ?: return@mapNotNull null
             pages[entry.systemId]?.games?.firstOrNull { it.uri.toString() == entry.uri }?.let { spec to it }
-        }.take(12)
+        }.take(1)
     }
 
     private fun homeSystems() = browsingSystems.filter { it != retroAchievementsSystem && !SystemTiles.isTile(it) }
@@ -6296,6 +6305,8 @@ open class MainActivity : Activity() {
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) {
+            // Let go after Select + X, it has done its part.
+            if (selectChord) { selectChord = false; return true }
             // Ember leaves Select alone, as Winhanced does: its menus open from Y and the settings tiles instead.
             if (OrbitPalette.glass) return true
             if (ready && activeTab == 0 && !event.isCanceled &&

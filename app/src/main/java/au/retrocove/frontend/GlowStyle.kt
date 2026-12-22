@@ -379,13 +379,28 @@ internal object GlowStyle {
             }
             // Four dots laid out as the face buttons are; the filled one is the button to press.
             val places = listOf("Y" to (0f to -1f), "B" to (1f to 0f), "A" to (0f to 1f), "X" to (-1f to 0f))
+            val face = hint.button.removePrefix("SELECT+")
             for ((name, place) in places) {
                 val cx = x + place.first * reach; val dy = cy + place.second * reach
-                if (name == hint.button) { paint.style = Paint.Style.FILL; paint.color = ink() }
+                if (name == face) { paint.style = Paint.Style.FILL; paint.color = ink() }
                 else { paint.style = Paint.Style.STROKE; paint.strokeWidth = density; paint.color = ink(200) }
                 canvas.drawCircle(cx, dy, dot, paint)
             }
             paint.style = Paint.Style.FILL
+            if (face != hint.button) {
+                // Held with Select: a plus, then Select's own mark, two overlapping windows in a ring.
+                x -= reach + h * 0.026f
+                text.textAlign = Paint.Align.CENTER
+                canvas.drawText("+", x, cy - (text.ascent() + text.descent()) / 2f, text)
+                text.textAlign = Paint.Align.LEFT
+                x -= h * 0.02f + reach * 1.15f
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = density; paint.color = ink()
+                canvas.drawCircle(x, cy, reach * 1.15f, paint)
+                canvas.drawRect(x - reach * 0.55f, cy - reach * 0.45f, x + reach * 0.15f, cy + reach * 0.15f, paint)
+                canvas.drawRect(x - reach * 0.15f, cy - reach * 0.15f, x + reach * 0.55f, cy + reach * 0.45f, paint)
+                paint.style = Paint.Style.FILL
+                x -= reach * 0.15f
+            }
             x -= reach + h * 0.045f
         }
     }

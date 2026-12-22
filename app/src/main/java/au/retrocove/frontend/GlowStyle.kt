@@ -464,6 +464,72 @@ internal class GlowFooterView(context: android.content.Context, private val hint
  * Winhanced does, while the list stays beside it.
  */
 internal class GlowDetailPanel(context: android.content.Context) : android.widget.LinearLayout(context) {
+    /** Left moves about inside the panel but never out of it to the list: that is B's job alone. */
+    override fun focusSearch(focused: android.view.View?, direction: Int): android.view.View? {
+        val next = super.focusSearch(focused, direction)
+        if (direction != FOCUS_LEFT || focused == null || next == null) return next
+        return if (generateSequence(next.parent) { it.parent }.any { it === this }) next else focused
+    }
+
+    /**
+     * Opens the page the panel is only previewing, as A on its row in the list does. A touch on a preview runs it
+     * first and then lands on the opened page, whose options stand where the preview showed them.
+     */
+    var preview: (() -> Unit)? = null
+    private var waitingTouches: ArrayList<android.view.MotionEvent>? = null
+    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private var tapping = false
+    private var tapX = 0f
+    private var tapY = 0f
+    /** What a tap on the setting's value or picture does: the same as pressing its row. */
+    private var press: (() -> Unit)? = null
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        waitingTouches?.let { it += android.view.MotionEvent.obtain(event); return true }
+        // A page on its way out is only there to look at.
+        if (held) return true
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                preview?.let { open ->
+                    preview = null
+                    waitingTouches = arrayListOf(android.view.MotionEvent.obtain(event))
+                    open()
+                    // The opened page is laid out and has taken the selection within two frames.
+                    postOnAnimation { postOnAnimation { post(::passTouchesOn) } }
+                    return true
+                }
+                tapping = true; tapX = event.x; tapY = event.y
+            }
+            android.view.MotionEvent.ACTION_MOVE ->
+                if (kotlin.math.abs(event.x - tapX) > touchSlop || kotlin.math.abs(event.y - tapY) > touchSlop) tapping = false
+            android.view.MotionEvent.ACTION_POINTER_DOWN, android.view.MotionEvent.ACTION_CANCEL -> tapping = false
+            // Android spends the first tap on a row only selecting it; selected already, it is pressed by that tap.
+            android.view.MotionEvent.ACTION_UP -> if (tapping) touched(this, event.x, event.y)?.let { if (!it.isFocused) it.requestFocus() }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun passTouchesOn() {
+        val touches = waitingTouches ?: return
+        waitingTouches = null
+        for (touch in touches) {
+            if (isAttachedToWindow) dispatchTouchEvent(touch)
+            touch.recycle()
+        }
+    }
+
+    /** The innermost option under a point of [group]. */
+    private fun touched(group: android.view.ViewGroup, x: Float, y: Float): android.view.View? {
+        for (i in group.childCount - 1 downTo 0) {
+            val child = group.getChildAt(i)
+            val inX = x + group.scrollX - child.left; val inY = y + group.scrollY - child.top
+            if (child.visibility != VISIBLE || inX < 0 || inY < 0 || inX >= child.width || inY >= child.height) continue
+            (child as? android.view.ViewGroup)?.let { touched(it, inX, inY) }?.let { return it }
+            if (child.isEnabled && child.isClickable && child.isFocusableInTouchMode) return child
+        }
+        return null
+    }
+
     private val density = resources.displayMetrics.density
     private val title = android.widget.TextView(context).apply {
         textSize = 30f; setTextColor(GlowStyle.ink()); typeface = GlowStyle.MEDIUM
@@ -499,6 +565,7 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
             setColor(Color.argb(40, 255, 255, 255)); cornerRadius = 14 * density
             setStroke(density.toInt().coerceAtLeast(1), Color.argb(56, 255, 255, 255))
         }
+        for (part in listOf(value, mediaHost)) { part.setOnClickListener { press?.invoke() }; part.isFocusable = false }
         addView(title, LayoutParams(-1, -2))
         addView(mediaHost, LayoutParams(-1, -2).apply { topMargin = (14 * density).toInt() })
         mediaHost.visibility = GONE
@@ -547,6 +614,7 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
 
     private fun openNested(name: String?) {
         settle()
+        preview = null
         showMedia(null)
         if (name != null) title.text = name
         value.visibility = GONE
@@ -558,6 +626,7 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
     fun openRows(name: String): android.widget.LinearLayout {
         openNested(name)
         nestedRows.removeAllViews()
+        nestedRows.isFocusableInTouchMode = false; nestedRows.isFocusable = false
         nestedScroll.scrollTo(0, 0)
         nestedHost.addView(nestedScroll, android.widget.FrameLayout.LayoutParams(-1, -1))
         return nestedRows
@@ -575,6 +644,7 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
      * out of reach, until the panel is next given something to show; closing again without it clears them.
      */
     fun closeNested(keepShown: Boolean = false) {
+        preview = null
         if (keepShown) {
             if (nested) { held = true; nestedHost.descendantFocusability = FOCUS_BLOCK_DESCENDANTS }
             return
@@ -587,9 +657,10 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
     }
 
     /** Shows a row described directly, for lists that are not built from settings rows (the emulators). */
-    fun showText(name: String, about: String, state: String = "") {
+    fun showText(name: String, about: String, state: String = "", pressed: (() -> Unit)? = null) {
         if (nested) return
         settle()
+        press = pressed
         showMedia(null)
         title.text = name
         body.text = about
@@ -616,6 +687,8 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
             val label = group?.let { g -> (0 until g.childCount).map(g::getChildAt).filterIsInstance<DeckRowLabel>().firstOrNull() }
             if (group != null && label != null) {
                 settle()
+                val row = java.lang.ref.WeakReference(group)
+                press = { row.get()?.takeIf { it.isAttachedToWindow }?.performClick() }
                 val parts = label.text.toString().split("  \u00b7  ", limit = 2)
                 title.text = parts[0]
                 showMedia(group)

@@ -17,6 +17,7 @@ class AppsActivity : Activity() {
     override fun onResume() { super.onResume(); FrontendRefreshRate.apply(this); panel.resume() }
     override fun onDestroy() { panel.destroy(); super.onDestroy() }
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (StickPress.ignored(event)) return true
         val direction = NavigationTabs.direction(event.keyCode)
         if (direction != 0) {
             if (event.action == KeyEvent.ACTION_DOWN) NavigationTabs.openMain(this, if (direction < 0) 0 else 3)

@@ -15,6 +15,8 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 class ScraperActivity : Activity() {
+    override fun dispatchKeyEvent(event: android.view.KeyEvent) = StickPress.ignored(event) || super.dispatchKeyEvent(event)
+
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var provider: String
     private lateinit var client: ScraperClient

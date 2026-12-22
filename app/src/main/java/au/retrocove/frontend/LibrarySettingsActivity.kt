@@ -12,6 +12,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class LibrarySettingsActivity : Activity() {
+    override fun dispatchKeyEvent(event: android.view.KeyEvent) = StickPress.ignored(event) || super.dispatchKeyEvent(event)
+
     private val worker = Executors.newSingleThreadExecutor()
     private val cancelled = AtomicBoolean(false)
     private var busy = false

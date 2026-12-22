@@ -315,7 +315,7 @@ internal class ArtworkSearchPicker(
             return
         }
         checkNotNull(dialog)
-        dialog.setOnKeyListener { _, _, event -> handle(event) }
+        dialog.setOnKeyListener { _, _, event -> StickPress.ignored(event) || handle(event) }
         dialog.setOnDismissListener { cancelWork(); worker.shutdownNow() }
         val host = activity.popupContext()
         dialog.styleArtworkWindow(host)

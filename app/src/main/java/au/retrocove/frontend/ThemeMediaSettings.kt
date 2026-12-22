@@ -51,6 +51,7 @@ object ThemeMediaSettings {
             }.create()
         val confirm = ArtworkConfirmPress()
         dialog.setOnKeyListener { _, key, event ->
+            if (StickPress.ignored(event)) return@setOnKeyListener true
             when (key) {
                 KeyEvent.KEYCODE_BUTTON_A -> {
                     if (confirm.released(event)) {

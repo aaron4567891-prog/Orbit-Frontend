@@ -212,6 +212,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
             .setItems(report.toTypedArray(), null).setPositiveButton("Close", null).create()
         dialog.styleArtworkWindow(host)
         dialog.setOnKeyListener { _, key, event ->
+            if (StickPress.ignored(event)) return@setOnKeyListener true
             if (key != android.view.KeyEvent.KEYCODE_BUTTON_B && key != android.view.KeyEvent.KEYCODE_BUTTON_A) false
             else {
                 if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) dialog.dismiss()
@@ -444,6 +445,7 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
         popup=dialog
         dialog.setOnDismissListener { if(popup===dialog) { popup=null;popupGame=null;previewTicket++;popupImage=null;popupCaption=null;popupStatus=null } }
         dialog.setOnKeyListener { _,key,event ->
+            if (StickPress.ignored(event)) return@setOnKeyListener true
             if(key==android.view.KeyEvent.KEYCODE_BUTTON_A) { if(event.action==android.view.KeyEvent.ACTION_DOWN && event.repeatCount==0)(dialog.currentFocus ?: dialog.getButton(AlertDialog.BUTTON_NEGATIVE))?.performClick();true }
             else if(key==android.view.KeyEvent.KEYCODE_BUTTON_B) { if(event.action==android.view.KeyEvent.ACTION_UP)dialog.dismiss();true }
             else if(key in listOf(android.view.KeyEvent.KEYCODE_DPAD_LEFT,android.view.KeyEvent.KEYCODE_DPAD_RIGHT)) {

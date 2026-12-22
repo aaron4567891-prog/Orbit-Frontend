@@ -1165,6 +1165,7 @@ open class MainActivity : Activity() {
             addView(text(body, 15f, OrbitPalette.muted))
         })
         dialog.setOnKeyListener { _, key, event ->
+            if (StickPress.ignored(event)) return@setOnKeyListener true
             if (key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_BUTTON_B) {
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) dialog.dismiss()
                 true
@@ -3373,6 +3374,8 @@ open class MainActivity : Activity() {
                     previewed = row
                     if (!row.hasFocus()) row.requestFocus()
                     previewing = false
+                    // Touched, the page opens properly first, as it does with A.
+                    if (panel.nested) panel.preview = { row.performClick() }
                 }
             }
             previewTask[0] = task
@@ -4083,7 +4086,7 @@ open class MainActivity : Activity() {
                                         ?.let { ((it as ViewGroup).getChildAt(0) as TextView).text = "Theme background  ·  › " + GlowColours.summary(this) }
                                     popup.restyle()
                                 }
-                            }, { parent() })
+                            })
                             embedPage(picker.view, parent, picker.focusView, picker::handle, "Theme background", showBack = false)
                         }
                         option("Theme background", "Pick a background and accent colour for Retro Cove. They apply to the Ember look only.",
@@ -4532,7 +4535,7 @@ open class MainActivity : Activity() {
                             .firstOrNull { it.isEnabled && it.visibility == View.VISIBLE }
                         if (next != null) focusOption(next)
                     } else if(key==KeyEvent.KEYCODE_DPAD_LEFT && position%columns==0) {
-                        if (!topTabs) returnToCategory()
+                        if (!topTabs && !inPanel()) returnToCategory()
                     }
                     else {
                         val next=when(key) {
@@ -4554,8 +4557,8 @@ open class MainActivity : Activity() {
                     val panelOpen = inPanel() || (embeddedView != null && glassPanel()?.nested == true)
                     val inOptions = detailScroll.hasFocus() || (panelOpen && glassPanel()?.hasFocus() == true)
                     when (key) {
-                        // From a setting's options in the panel, Left goes back to the setting in the list.
-                        KeyEvent.KEYCODE_DPAD_LEFT -> if (panelOpen) returnFromSubpage?.invoke() ?: returnToCategory() else returnToCategory()
+                        // In Ember only B goes back from a setting's options in the panel to the list.
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (!panelOpen) returnToCategory()
                         KeyEvent.KEYCODE_DPAD_RIGHT -> if (!single || !inOptions) navigableRows.firstOrNull()?.let(::focusOption)
                         else -> {
                             val step = if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
@@ -4707,6 +4710,7 @@ open class MainActivity : Activity() {
     private var selectChord = false
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (StickPress.ignored(event)) return true
         if (showingCompanion) return DualScreenCoordinator.dispatchCompanionKey(this, event)
         if (event.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { selectHeld = true; selectChord = false }
@@ -4824,7 +4828,11 @@ open class MainActivity : Activity() {
                 runCatching { UserDataStore.put(this,"settings",systemsAppearanceKey,next.savedName ?: next.name) }
                     .onSuccess { render() }.onFailure(::showDataError)
             } else if(event.action==KeyEvent.ACTION_UP && !event.isCanceled && !scanning && (homeView!=null || glowHome!=null) &&
-                OrbitThemes.current().systemsView!=null && selectHeld) { selectChord = true; showGameSearch() }
+                OrbitThemes.current().systemsView!=null) {
+                val ember=glowHome?.takeIf { it.isShown }
+                // Ember's Home: X alone picks the selected tile up to move it, and sets it down.
+                if(selectHeld && ember?.isMoving!=true) { selectChord = true; showGameSearch() } else ember?.toggleMoving()
+            }
             return true
         }
         // On the glow look's Home the shoulders switch its own tabs.
@@ -5291,6 +5299,7 @@ open class MainActivity : Activity() {
                 settled = { spec, game -> lookUpAchievements(spec, game) { glowHome?.refreshInfo() } },
                 openGame = openGame,
                 openSystem = ::openBrowseSystem,
+                systemOptions = ::showSystemQuickMenu,
                 openLibrary = ::openAllGames,
                 search = ::showGameSearch,
                 openApps = { navigateTab(1) },
@@ -5638,6 +5647,26 @@ open class MainActivity : Activity() {
         if (systemQuickMenu != null || GameShortcuts.isShortcutTile(spec)) return
         val theme = OrbitThemes.current()
         val content = findViewById<View>(android.R.id.content)
+        lateinit var menu: QuickMenuOverlay
+        // Ember's Home: the logo comes to the middle of the screen, as a game's cover does. The other themes' panel
+        // and added games and apps have no place on it, so neither do their settings.
+        val ember = glowHome?.takeIf { DeckStyle.glow(theme) && it.isShown }
+        val lifted = ember?.selectedLogo()
+        if (ember != null && lifted != null) {
+            val (logo, place) = lifted
+            menu = QuickMenuOverlay(this, theme, spec.title, logo, logo?.let { ember.logoFilter(spec, it) }, place, listOf(
+                QuickMenuOverlay.Action({ "Open ${spec.title}" }, closes = true) { openBrowseSystem(spec) },
+                QuickMenuOverlay.Action({ "Emulator" }) { menu.openPage("Emulator", emulatorActions({ menu }, spec, null)) }
+            )) {
+                systemQuickMenu = null
+                ember.liftedSystem = null
+                ember.requestFocus()
+            }
+            systemQuickMenu = menu
+            ember.liftedSystem = spec
+            menu.open()
+            return
+        }
         val from = nativeSystems?.takeIf { it.isShown }?.selectedLogoRectInWindow()
             ?: currentFocus?.takeIf { it.isShown && it !== content }?.let { focus ->
                 val location = IntArray(2).also(focus::getLocationInWindow)
@@ -5645,7 +5674,6 @@ open class MainActivity : Activity() {
             }
             ?: android.graphics.RectF(content.width * 0.35f, content.height * 0.45f, content.width * 0.65f, content.height * 0.55f)
         fun redraw() { nativeSystems?.invalidate(); importedSystems?.invalidate(); colorfulSystems?.invalidate() }
-        lateinit var menu: QuickMenuOverlay
         if (SystemTiles.isTile(spec)) {
             menu = QuickMenuOverlay(this, theme, spec.title, null, null, from, systemTileActions({ menu }, spec)) {
                 systemQuickMenu = null
@@ -5836,6 +5864,7 @@ open class MainActivity : Activity() {
                 .onFailure { editors.first().error = it.message ?: "Could not save. Try again." }
         }
         dialog.setOnKeyListener { _, key, event ->
+            if (StickPress.ignored(event)) return@setOnKeyListener true
             when (key) {
                 KeyEvent.KEYCODE_BUTTON_A -> {
                     if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
@@ -6155,6 +6184,7 @@ open class MainActivity : Activity() {
         // In the console look the lit row is the one Up and Down move and A opens, whether or not it has focus yet.
         var chosen = initial.coerceIn(rows.indices)
         drawer.setOnKeyListener { _, key, event ->
+            if (StickPress.ignored(event)) return@setOnKeyListener true
             when (key) {
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> if (!deck) false else {
                     if (event.action == KeyEvent.ACTION_DOWN) {

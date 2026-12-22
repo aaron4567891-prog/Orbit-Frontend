@@ -139,7 +139,7 @@ internal class WelcomeSetup(private val activity: MainActivity, private val host
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
-        dialog.setOnKeyListener { _, keyCode, event -> key(keyCode, event) }
+        dialog.setOnKeyListener { _, keyCode, event -> StickPress.ignored(event) || key(keyCode, event) }
         dialog.setOnDismissListener {
             worker.shutdownNow()
             // The library may have put its own listener on the scan by now; only setup's own is taken off.

@@ -614,6 +614,7 @@ object EmulatorSettings {
             dialog.setOnDismissListener { DualScreenCoordinator.refreshMedia() }
             if (fullScreen) HolidaySnow.cover(dialog.window)
             dialog.setOnKeyListener { _, key, event ->
+                if (StickPress.ignored(event)) return@setOnKeyListener true
                 if(key==KeyEvent.KEYCODE_BUTTON_START && activity is MainActivity && activity.handleStartShortcut(event))return@setOnKeyListener true
                 if (key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER) {
                     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) confirmDown = event.downTime to revision
@@ -673,12 +674,8 @@ object EmulatorSettings {
             if (nestReturning) nestReturning = false else nestedBacks += back
             content.setBackgroundColor(Color.TRANSPARENT)
             goBack = ::leaveNested
-            // Left leaves the panel for the list, unless the page uses it.
-            keys = { key, event ->
-                handle(key, event) || (key == KeyEvent.KEYCODE_DPAD_LEFT && dialog.currentFocus !is android.widget.EditText).also { left ->
-                    if (left && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) leaveNested()
-                }
-            }
+            // Only B leaves the panel for the list; Left moves about in the page, which the panel keeps it inside.
+            keys = handle
             panel.openView(title, content)
             if (!content.hasFocus()) content.requestFocus()
         }

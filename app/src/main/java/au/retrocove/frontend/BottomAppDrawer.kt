@@ -194,6 +194,7 @@ object BottomAppDrawer {
         }
         grid.setOnItemLongClickListener { _, _, position, _ -> showAppActions(position); true }
         dialog.setOnKeyListener { _,key,event ->
+            if (StickPress.ignored(event)) return@setOnKeyListener true
             when(key) {
                 KeyEvent.KEYCODE_BUTTON_Y -> {
                     if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && grid.hasFocus())

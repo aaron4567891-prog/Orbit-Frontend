@@ -18,11 +18,9 @@ import android.widget.ScrollView
 /**
  * Winhanced's Theme panel for Ember: a button back to the theme's own colours, then the backgrounds and the accent
  * colours as rows of swatches. The chosen ones are ringed in the accent; the D-pad moves between them and A picks one.
- * [chosen] is called with the background and accent to use (null for the theme's own), and [leave] when Left is
- * pressed at the left edge.
+ * [chosen] is called with the background and accent to use (null for the theme's own).
  */
-internal class GlowColourPicker(context: Context, initial: Int, private val chosen: (Int?, Int?) -> Unit,
-    private val leave: () -> Unit) {
+internal class GlowColourPicker(context: Context, initial: Int, private val chosen: (Int?, Int?) -> Unit) {
     private val grid = Grid(context)
     val view: View = ScrollView(context).apply {
         isVerticalScrollBarEnabled = false
@@ -202,7 +200,7 @@ internal class GlowColourPicker(context: Context, initial: Int, private val chos
                 KeyEvent.KEYCODE_DPAD_DOWN -> if (down) move(vertical(1))
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (down) {
                     val place = when { cursor == 0 -> 0; cursor <= BACKGROUNDS -> cursor - 1; else -> cursor - 1 - BACKGROUNDS }
-                    if (cursor == 0 || place % COLUMNS == 0) { if (event.repeatCount == 0) leave() } else move(cursor - 1)
+                    if (cursor != 0 && place % COLUMNS != 0) move(cursor - 1)
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (down && cursor != 0) {
                     val place = if (cursor <= BACKGROUNDS) cursor - 1 else cursor - 1 - BACKGROUNDS

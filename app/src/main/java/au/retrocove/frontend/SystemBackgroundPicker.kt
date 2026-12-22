@@ -120,6 +120,7 @@ internal class SystemBackgroundPicker(private val activity: MainActivity, privat
 
     private fun showDialog(dialog: AlertDialog) {
         dialog.setOnKeyListener { _, key, event ->
+            if (StickPress.ignored(event)) return@setOnKeyListener true
             when (key) {
                 KeyEvent.KEYCODE_BUTTON_B -> {
                     if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) dialog.dismiss()

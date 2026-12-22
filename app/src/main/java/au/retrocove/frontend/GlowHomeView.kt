@@ -25,7 +25,7 @@ import kotlin.math.abs
 /**
  * The glow look's Home. Recently played games run along the top as covers with their reflections, ending
  * in a tile for the whole library. Under them a tab bar switches the glass tiles along the bottom between
- * the library (every game, the Android apps, then each system) and the settings sections; Y picks a tile up to move it.
+ * the library (every game, the Android apps, then each system) and the settings sections; X picks a tile up to move it.
  * The selected game's fan art lies behind everything.
  *
  * Positions are counted in one index space: the covers, the library tile, the library's tiles, then the settings.
@@ -67,12 +67,16 @@ internal class GlowHomeView(
     private val theatreCount: Int,
     private val openTheatre: () -> Unit,
     private val openRemotePlay: () -> Unit,
-    private val play: (SystemSpec, Game) -> Unit
+    private val play: (SystemSpec, Game) -> Unit,
+    /** Y on a system: its options. */
+    private val systemOptions: (SystemSpec) -> Unit = {},
+    /** Drawn as it comes, without the player's own arrangement, for the theme gallery's picture. */
+    private val sample: Boolean = false,
 ) : View(context) {
     private val tabs = listOf("Library", "Settings")
     /**
      * The tiles of each tab in the order they stand, by key: the Library tab's own three (All Games, Theatre and
-     * Apps) and a "system:" key for each system, then the settings sections by name. Y picks a tile up to move it.
+     * Apps) and a "system:" key for each system, then the settings sections by name. X picks a tile up to move it.
      */
     private val orders = listOf(
         ordered(LIBRARY_ORDER_KEY, listOf(ALL_GAMES, THEATRE, REMOTE_PLAY, APPS) + systems.map { SYSTEM + it.id }),
@@ -86,6 +90,43 @@ internal class GlowHomeView(
 
     /** Whether the selected tile has been picked up: Left and Right carry it along its line. */
     private var moving = false
+
+    /** X: picks the selected tile up to move it, or sets it down where it is. */
+    fun toggleMoving() {
+        if (moving) stopMoving()
+        else if (below && tileCount(tab) > 1) { moving = true; invalidate() }
+    }
+    val isMoving get() = moving
+
+    /** The system whose logo the Y menu holds up; its place in the tile stays empty, and the hints name the menu's buttons. */
+    var liftedSystem: SystemSpec? = null
+        set(value) { field = value; invalidate() }
+
+    /** The selected system's logo, if it has one, and where it stands in the window, for the Y menu to lift. */
+    fun selectedLogo(): Pair<Bitmap?, RectF>? {
+        val system = focusedSystem ?: return null
+        val logo = systemLogo(system)
+        val x = tileLeft + tile[0] * tileStep - tileScroll
+        val at = RectF(x, tileTop, x + tileWidth, tileTop + tileHeight)
+        val centreX = at.centerX(); val centreY = at.centerY()
+        if (logo != null) at.set(logoPlace(logo, at))
+        // As drawn: the selected tile stands a little larger.
+        val scale = 1f + 0.1f * grow
+        getLocationInWindow(location)
+        return logo to RectF(centreX + (at.left - centreX) * scale + location[0], centreY + (at.top - centreY) * scale + location[1],
+            centreX + (at.right - centreX) * scale + location[0], centreY + (at.bottom - centreY) * scale + location[1])
+    }
+
+    private fun logoPlace(logo: Bitmap, tile: RectF): RectF {
+        val scale = minOf(tile.width() * 0.62f / logo.width, tile.height() * 0.46f / logo.height)
+        val dw = logo.width * scale; val dh = logo.height * scale
+        val cy = tile.top + tile.height() * 0.42f
+        return RectF(tile.centerX() - dw / 2f, cy - dh / 2f, tile.centerX() + dw / 2f, cy + dh / 2f)
+    }
+
+    /** The colour a system's logo is drawn in here: the player's choice, or lightened where it would not show. */
+    fun logoFilter(system: SystemSpec, logo: Bitmap): android.graphics.ColorFilter? = LogoHalo.systemFilter(system.id).takeIf { !sample }
+        ?: if (GlowStyle.light || SystemsPanel.systemLogoColour(system.id) == SystemsPanel.SystemLogoColour.ORIGINAL) null else LogoHalo.onDark(logo)
 
     private fun moveTile(step: Int) {
         val order = orders[tab]
@@ -449,8 +490,7 @@ internal class GlowHomeView(
                 // On Doox the shoulders switch between the recent games and the Theatre.
                 if (layout == GlowHomeLayout.DOOX && !below) { if (event.repeatCount == 0) openTheatre() } else switchTab(1)
             }
-            // Y picks the selected tile up to move it.
-            KeyEvent.KEYCODE_BUTTON_Y -> if (released && below && tileCount(tab) > 1) { moving = true; invalidate() }
+            KeyEvent.KEYCODE_BUTTON_Y -> if (released) focusedSystem?.let(systemOptions)
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER ->
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) open()
             else -> return false
@@ -662,6 +702,8 @@ internal class GlowHomeView(
         if (cover > 0f) {
             val tint = if (GlowStyle.light) theme.background else GlowStyle.mix(theme.background, Color.BLACK, 0.3f)
             fun at(amount: Float) = DeckStyle.withAlpha(tint, (cover * amount).toInt().coerceIn(0, 255))
+            // Full strength: a gradient takes on the faintness of the colour drawn before it.
+            paint.color = Color.WHITE
             paint.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(at(0.6f), at(0.55f), at(0f), at(0f), at(0.85f), at(1f), at(1f)),
                 floatArrayOf(0f, 0.16f, 0.3f, 0.4f, 0.58f, 0.68f, 1f), Shader.TileMode.CLAMP)
             canvas.drawRect(0f, screenTop, w, h, paint)
@@ -700,9 +742,12 @@ internal class GlowHomeView(
             drawTabs(canvas, w, h)
             drawTiles(canvas, w, h)
             canvas.restore()
-            GlowStyle.drawFooter(canvas, w, h, paint, text, if (moving) listOf(DeckStyle.Hint("A", "Place")) else listOfNotNull(
+            GlowStyle.drawFooter(canvas, w, h, paint, text, if (moving) listOf(DeckStyle.Hint("A", "Place"))
+                else if (liftedSystem != null) listOf(DeckStyle.Hint("Y", "Close"), DeckStyle.Hint("B", "Back"), DeckStyle.Hint("A", "Select"))
+                else listOfNotNull(
                 if (!below && top < recent.size) DeckStyle.Hint("START", "Play") else null,
-                if (below && tileCount(tab) > 1) DeckStyle.Hint("Y", "Move") else null,
+                if (focusedSystem != null) DeckStyle.Hint("Y", "Options") else null,
+                if (below && tileCount(tab) > 1) DeckStyle.Hint("X", "Move") else null,
                 DeckStyle.Hint("SELECT+X", "Search"), DeckStyle.Hint("A", "Select")), density)
             if (layer >= 0) canvas.restoreToCount(layer)
         }
@@ -1165,16 +1210,13 @@ internal class GlowHomeView(
         text.color = GlowStyle.ink()
         text.textAlign = Paint.Align.CENTER
         if (logo != null) {
-            val boxW = card.width() * 0.62f; val boxH = card.height() * 0.46f
-            val scale = minOf(boxW / logo.width, boxH / logo.height)
-            val dw = logo.width * scale; val dh = logo.height * scale
-            val cy = card.top + card.height() * 0.42f
-            // Full strength: the glass before it leaves the paint faint.
-            paint.color = Color.WHITE
-            paint.colorFilter = LogoHalo.systemFilter(system.id)
-                ?: if (GlowStyle.light || SystemsPanel.systemLogoColour(system.id) == SystemsPanel.SystemLogoColour.ORIGINAL) null else LogoHalo.onDark(logo)
-            canvas.drawBitmap(logo, null, RectF(card.centerX() - dw / 2f, cy - dh / 2f, card.centerX() + dw / 2f, cy + dh / 2f), paint)
-            paint.colorFilter = null
+            if (system != liftedSystem) {
+                // Full strength: the glass before it leaves the paint faint.
+                paint.color = Color.WHITE
+                paint.colorFilter = logoFilter(system, logo)
+                canvas.drawBitmap(logo, null, logoPlace(logo, card), paint)
+                paint.colorFilter = null
+            }
             canvas.drawText(ellipsize(label, card.width() * 0.9f), card.centerX(), card.top + card.height() * 0.87f, text)
         } else {
             canvas.drawText(ellipsize(label, card.width() * 0.9f), card.centerX(), card.centerY() - (text.ascent() + text.descent()) / 2f, text)
@@ -1286,7 +1328,7 @@ internal class GlowHomeView(
         private const val HOLD_STEP_MS = 110L
         /** How much larger than the screen a picture with a printed logo is drawn, to take the logo off its bottom. */
         private const val PRINTED_LOGO_ZOOM = 1.28f
-        /** [systems] as their tiles stand on Home, where Y moves them, so the library's tabs run in the same order. */
+        /** [systems] as their tiles stand on Home, where X moves them, so the library's tabs run in the same order. */
         fun inHomeOrder(systems: List<SystemSpec>): List<SystemSpec> {
             val byKey = systems.associateBy { SYSTEM + it.id }
             return ordered(LIBRARY_ORDER_KEY, listOf(ALL_GAMES, THEATRE, REMOTE_PLAY, APPS) + byKey.keys).mapNotNull(byKey::get)

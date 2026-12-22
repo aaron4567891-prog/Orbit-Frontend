@@ -12,6 +12,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MediaTransferActivity:Activity() {
+    override fun dispatchKeyEvent(event: android.view.KeyEvent) = StickPress.ignored(event) || super.dispatchKeyEvent(event)
+
     private lateinit var panel: MediaTransferPanel
 
     override fun onCreate(state: Bundle?) {

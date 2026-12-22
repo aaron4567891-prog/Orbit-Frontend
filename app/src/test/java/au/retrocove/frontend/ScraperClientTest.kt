@@ -169,6 +169,37 @@ class ScraperClientTest {
         assertTrue(ScreenScraperMatch.rank("Game", listOf(original, original.copy(id = "12")), "3").isEmpty())
     }
 
+    @Test fun screenScraperFindsGamesByTheirGeneralName() {
+        val heartGold = ScraperClient.Match("1", "Pokemon HeartGold Version", "DS", JSONObject())
+        val black2 = ScraperClient.Match("2", "Pokémon Black Version 2", "DS", JSONObject())
+        val zelda = ScraperClient.Match("3", "The Legend of Zelda: Ocarina of Time", "N64", JSONObject())
+        for (title in listOf("Pokémon HeartGold", "pokemon heartgold", "POKEMON HEARTGOLD", "Pokemon Heartgold Version"))
+            assertEquals(title, listOf(heartGold), ScreenScraperMatch.rank(title, listOf(heartGold, black2), "15"))
+        assertEquals(listOf(black2), ScreenScraperMatch.rank("Pokemon Black 2 (USA)", listOf(heartGold, black2), "15"))
+        assertEquals(listOf(zelda), ScreenScraperMatch.rank("Zelda Ocarina of Time", listOf(zelda), "14"))
+        assertEquals(listOf(heartGold), ScreenScraperMatch.rank("heartgold", listOf(heartGold, black2), "15"))
+        val doubleDash = ScraperClient.Match("4", "Mario Kart: Double Dash!!", "GameCube", JSONObject())
+        assertEquals(listOf(doubleDash), ScreenScraperMatch.rank("Mario Kart", listOf(doubleDash), "13"))
+    }
+
+    @Test fun generalNamesNeverPickASequelOrAnotherGameInTheSeries() {
+        val sequel = ScraperClient.Match("1", "Super Mario Bros. 3", "NES", JSONObject())
+        val spinOff = ScraperClient.Match("2", "Crash Bandicoot: Warped", "PlayStation", JSONObject())
+        val second = ScraperClient.Match("6", "Crash Bandicoot 2: Cortex Strikes Back", "PlayStation", JSONObject())
+        val numbered = ScraperClient.Match("3", "Legend 2 Ocarina of Time", "N64", JSONObject())
+        assertTrue(ScreenScraperMatch.rank("Super Mario Bros", listOf(sequel, sequel.copy(id = "7", title = "Super Mario Bros. 2")), "3").isEmpty())
+        assertTrue(ScreenScraperMatch.rank("Crash Bandicoot", listOf(spinOff, second), "57").isEmpty())
+        // Without a known console a general name never takes a longer one it only starts.
+        assertTrue(ScreenScraperMatch.rank("Crash Bandicoot", listOf(spinOff), null).isEmpty())
+        val original = ScraperClient.Match("8", "Crash Bandicoot", "PlayStation", JSONObject())
+        assertEquals(listOf(original), ScreenScraperMatch.rank("Crash Bandicoot", listOf(spinOff, second, original), "57"))
+        assertTrue(ScreenScraperMatch.rank("Ocarina of Time", listOf(numbered), "14").isEmpty())
+        // The exact name wins over a game the general name also fits.
+        val exact = ScraperClient.Match("4", "Ocarina of Time", "N64", JSONObject())
+        val longer = ScraperClient.Match("5", "The Legend of Zelda: Ocarina of Time", "N64", JSONObject())
+        assertEquals(listOf(exact), ScreenScraperMatch.rank("Ocarina of Time", listOf(longer, exact), "14"))
+    }
+
     @Test fun casperLookupUsesTheSamePlayStationEntryForSpellingVariants() {
         for (title in listOf("Casper - Friends Around the World (USA)", "Casper - Freinds Around the World",
             "Casper: Friend Around the World")) {

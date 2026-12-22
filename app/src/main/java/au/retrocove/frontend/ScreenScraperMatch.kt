@@ -140,30 +140,75 @@ internal object ScreenScraperMatch {
         }
     }
 
-    fun rank(title: String, matches: List<ScraperClient.Match>, platform: String?, playlist: Boolean = false): List<ScraperClient.Match> {
+    /** Words a game's full name adds that a player leaves out: "Pokémon HeartGold" for "Pokémon HeartGold Version". */
+    private val fillerWords = setOf("version", "edition")
+    private fun words(key: String) = key.split(' ').filter { it.isNotBlank() && it !in fillerWords }
+    private fun isNumber(word: String) = word.all(Char::isDigit)
+
+    /** Whether [wanted] can stand for a longer name: two words or more, or one distinctive word ("HeartGold"). */
+    private fun general(wanted: List<String>) = wanted.size >= 2 || wanted.singleOrNull()?.let { it.length >= 4 && !isNumber(it) } == true
+
+    /**
+     * Whether [wanted], a general name, is the end of [candidate]'s full one: "Zelda Ocarina of Time" for "The Legend
+     * of Zelda: Ocarina of Time", "HeartGold" for "Pokémon HeartGold Version". The words added must not include a
+     * number, which would make it a sequel.
+     */
+    private fun endsName(wanted: List<String>, candidate: List<String>): Boolean {
+        if (!general(wanted) || candidate.size <= wanted.size || candidate.takeLast(wanted.size) != wanted) return false
+        return candidate.dropLast(wanted.size).none(::isNumber)
+    }
+
+    /** Whether [candidate]'s full name starts with [wanted]: "Mario Kart" for "Mario Kart: Double Dash!!". */
+    private fun startsName(wanted: List<String>, candidate: List<String>) =
+        general(wanted) && candidate.size > wanted.size && candidate.take(wanted.size) == wanted
+
+    /**
+     * The one game among [matches] whose name is [title]'s. Several equally good ones give none, as they might be
+     * different games, unless [firstOfTies]: then the first, for a game known to be the only one of that name.
+     */
+    fun rank(title: String, matches: List<ScraperClient.Match>, platform: String?, playlist: Boolean = false,
+        firstOfTies: Boolean = false): List<ScraperClient.Match> {
         val wanted = titleKey(title)
         if (wanted.isEmpty()) return emptyList()
         val alternate = alternateKey(title)
+        val shortWanted = words(wanted.removePrefix("the "))
+        // Games on the console whose full name starts with the name, sequels too, to tell a general name from a series.
+        val series = matches.count { match ->
+            val system = match.raw.optJSONObject("systeme")?.optString("id").orEmpty()
+            (platform == null || system.isEmpty() || system == platform) &&
+                (ScraperClient.objects(match.raw.opt("noms")).map { it.optString("text") } + match.title).any { name ->
+                    words(titleKey(name)).let { it.size > shortWanted.size && it.take(shortWanted.size) == shortWanted }
+                }
+        }
         val ranked = matches.mapNotNull { match ->
             if (playlist && RomScanner.hasDiscMarker(match.title)) return@mapNotNull null
             val system = match.raw.optJSONObject("systeme")?.optString("id").orEmpty()
             if (platform != null && system.isNotEmpty() && system != platform) return@mapNotNull null
             val names = ScraperClient.objects(match.raw.opt("noms")).map { it.optString("text") } +
                 listOf(match.title, match.raw.optString("nom"))
+            // The closest a name comes: the same name, then spaced differently, then known other names and filler
+            // words, then a general name: the end of the full name, then its start.
             val score = names.maxOf { name ->
                 if (playlist && RomScanner.hasDiscMarker(name)) return@maxOf 0
                 val candidate = titleKey(name)
                 when {
-                    candidate == wanted -> 3
-                    candidate.replace(" ", "") == wanted.replace(" ", "") -> 2
-                    alternateKey(name) == alternate -> 1
-                    candidate.removePrefix("the ") == wanted.removePrefix("the ") -> 1
+                    candidate == wanted -> 5
+                    candidate.replace(" ", "") == wanted.replace(" ", "") -> 4
+                    alternateKey(name) == alternate -> 3
+                    candidate.removePrefix("the ") == wanted.removePrefix("the ") -> 3
+                    words(candidate) == words(wanted) -> 3
+                    endsName(shortWanted, words(candidate)) -> 2
+                    startsName(shortWanted, words(candidate)) -> 1
                     else -> 0
                 }
             }
             if (score > 0) match to score else null
         }.sortedByDescending { it.second }.distinctBy { it.first.id }
         val best = ranked.firstOrNull()?.second ?: return emptyList()
-        return ranked.filter { it.second == best }.map { it.first }.takeIf { it.size == 1 }.orEmpty()
+        // A name only the start of the full one is used on a known console, and only when it starts no other game
+        // there: "Crash Bandicoot" also starts "Crash Bandicoot 2" and "Crash Bandicoot 3: Warped", so is none of them.
+        if (best == 1 && (platform == null || ranked.size > 1 || series > 1)) return emptyList()
+        val tied = ranked.filter { it.second == best }.map { it.first }
+        return if (firstOfTies) tied.take(1) else tied.takeIf { it.size == 1 }.orEmpty()
     }
 }

@@ -90,7 +90,7 @@ class ScraperClient(private val context: Context, val provider: String) {
         }
     }
 
-    fun search(title: String, system: SystemSpec? = null, playlist: Boolean = false): List<Match> = when (provider) {
+    fun search(title: String, system: SystemSpec? = null, playlist: Boolean = false, firstOfTies: Boolean = false): List<Match> = when (provider) {
         "NeoAssets" -> objects(json(query("https://api.neoassets.dev/api/v1/metadata/games",mapOf("q" to title,"limit" to "30"))).opt("games")).map {
             Match(it.getString("id"),it.getString("name"),it.optString("system_name",it.optString("system_id")),it)
         }
@@ -113,8 +113,12 @@ class ScraperClient(private val context: Context, val provider: String) {
                     continue
                 }
                 val candidates = screenScraperMatches(response, region)
-                matches = ScreenScraperMatch.rank(title, candidates, platform, playlist)
+                matches = ScreenScraperMatch.rank(title, candidates, platform, playlist, firstOfTies)
                 if (matches.isNotEmpty()) break
+                // Game names only (no addresses, which carry the account), to see why a search found nothing.
+                if (candidates.isNotEmpty()) android.util.Log.i("RetroCove", "ScreenScraper: no single match for \"$title\" " +
+                    "(query \"$query\", console ${platform ?: "any"}) among " +
+                    candidates.take(12).joinToString { "${it.title} [${it.raw.optJSONObject("systeme")?.optString("id")}]" })
             }
             if (matches.isEmpty()) invalid?.let { throw it }
             matches

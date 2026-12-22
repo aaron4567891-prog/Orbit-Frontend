@@ -72,6 +72,10 @@ internal class GlowHomeView(
     private val systemOptions: (SystemSpec) -> Unit = {},
     /** Drawn as it comes, without the player's own arrangement, for the theme gallery's picture. */
     private val sample: Boolean = false,
+    /** The favourites and the games in collections, for the pictures on their cards. */
+    private val listed: () -> Pair<List<Pair<SystemSpec, Game>>, List<Pair<SystemSpec, Game>>> = { emptyList<Pair<SystemSpec, Game>>() to emptyList() },
+    private val openFavourites: () -> Unit = {},
+    private val openCollections: () -> Unit = {}
 ) : View(context) {
     private val tabs = listOf("Library", "Settings")
     /**
@@ -84,8 +88,8 @@ internal class GlowHomeView(
     private val systemsById = systems.associateBy { it.id }
     private val library get() = orders[0].size
     private fun systemTile(index: Int) = orders[0].getOrNull(index)?.takeIf { it.startsWith(SYSTEM) }?.let { systemsById[it.removePrefix(SYSTEM)] }
-    /** The covers and, after them, the library tile. */
-    private val topCount = recent.size + 1
+    /** The covers and, after them, the All Games, Favourites and Collections cards. */
+    private val topCount = recent.size + CARDS.size
     private fun tileCount(tab: Int) = orders[tab].size
 
     /** Whether the selected tile has been picked up: Left and Right carry it along its line. */
@@ -161,7 +165,7 @@ internal class GlowHomeView(
     val focusedSystem: SystemSpec? get() = if (below && tab == 0) systemTile(tile[0]) else null
     /** The Library tab's own tile (All Games, Theatre, PS Remote Play or Apps), the library tile counting as All Games. */
     val focusedLibraryTile: String? get() = when {
-        !below -> if (top >= recent.size) ALL_GAMES else null
+        !below -> CARDS.getOrNull(top - recent.size)
         tab == 0 -> orders[0].getOrNull(tile[0])?.takeIf { !it.startsWith(SYSTEM) }
         else -> null
     }
@@ -172,12 +176,13 @@ internal class GlowHomeView(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val clip = Path()
+    private val mark = Path()
     private val card = RectF()
     private val location = IntArray(2)
     private val fadeOut = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
 
     /** One kind of art for the recent games, loaded as covers come into view. */
-    private inner class Art(val media: String, val fallback: String?) {
+    private inner class Art(val media: String, val fallback: String?, private val games: List<Pair<SystemSpec, Game>> = recent) {
         private val bitmaps = HashMap<Int, Bitmap?>()
         private val owners = HashMap<Int, Any>()
         /** The games whose request has answered, with a picture or without one. */
@@ -185,16 +190,16 @@ internal class GlowHomeView(
         /** Whether [index]'s picture has been asked for and has not answered yet. */
         fun loading(index: Int) = index in bitmaps && index !in answered
         operator fun get(index: Int): Bitmap? {
-            if (index !in recent.indices) return null
+            if (index !in games.indices) return null
             if (index !in bitmaps) {
                 bitmaps[index] = null
                 val owner = Any().also { owners[index] = it }
-                val (spec, game) = recent[index]
+                val (spec, game) = games[index]
                 artwork.artwork(spec, game, media, fallback, owner) { bitmap ->
                     bitmaps[index] = bitmap
                     answered += index
                     invalidate()
-                    if (!below && index == top) updateBackground()
+                    if (games === recent && !below && index == top) updateBackground()
                 }
             }
             return bitmaps[index]
@@ -203,6 +208,18 @@ internal class GlowHomeView(
     }
 
     private val covers = Art("cover", "3dbox")
+    /** The covers behind the Favourites and Collections cards, read again when either has changed. */
+    private var favouriteCovers: Art? = null
+    private var collectionCovers: Art? = null
+    private var listedVersion = -1
+    private fun readListed() {
+        if (listedVersion == CustomCollections.version) return
+        listedVersion = CustomCollections.version
+        favouriteCovers?.cancel(); collectionCovers?.cancel()
+        val (favourites, collected) = listed()
+        favouriteCovers = Art("cover", "3dbox", favourites.take(4))
+        collectionCovers = Art("cover", "3dbox", collected.take(4))
+    }
     private val wides = Art("fanart", "screenshot")
     private val logos = Art("marquee", null)
 
@@ -299,6 +316,7 @@ internal class GlowHomeView(
         removeCallbacks(tick)
         topAnimator?.cancel(); tileAnimator?.cancel(); growAnimator?.cancel(); fadeAnimator?.cancel(); parkAnimator?.cancel()
         covers.cancel(); wides.cancel(); logos.cancel()
+        favouriteCovers?.cancel(); collectionCovers?.cancel(); listedVersion = -1
         super.onDetachedFromWindow()
     }
 
@@ -445,7 +463,11 @@ internal class GlowHomeView(
     private fun open() {
         when {
             !below && top < recent.size -> recent[top].let { (spec, game) -> openGame(spec, game) }
-            !below -> openLibrary()
+            !below -> when (focusedLibraryTile) {
+                FAVOURITES -> openFavourites()
+                COLLECTIONS -> openCollections()
+                else -> openLibrary()
+            }
             tab == 0 -> when (orders[0].getOrNull(tile[0])) {
                 ALL_GAMES -> openLibrary()
                 THEATRE -> openTheatre()
@@ -773,7 +795,7 @@ internal class GlowHomeView(
         text.letterSpacing = 0f
         if (layout == GlowHomeLayout.DOOX) drawFilters(canvas, w, h)
         val entry = recent.getOrNull(top)
-        if (layout == GlowHomeLayout.POP_TART) drawNamePill(canvas, w, h, entry?.second?.title ?: "All Games")
+        if (layout == GlowHomeLayout.POP_TART) drawNamePill(canvas, w, h, entry?.second?.title ?: cardName(focusedLibraryTile))
         if (entry != null) {
             val (spec, game) = entry
             val info = listOfNotNull(spec.title, GameStats.playSummary(played)).joinToString("  \u00b7  ")
@@ -957,6 +979,7 @@ internal class GlowHomeView(
     }
 
     private fun drawCovers(canvas: Canvas, w: Float, h: Float) {
+        readListed()
         var chosen = -1
         for (index in 0 until topCount) {
             // The selected cover is drawn last so its neighbours never cover its outline.
@@ -1009,7 +1032,9 @@ internal class GlowHomeView(
         canvas.restoreToCount(layer)
     }
 
-    /** A cover's picture in [card], or the library tile: a dim collage with four squares and its name. */
+    private fun cardName(key: String?) = when (key) { FAVOURITES -> "Favourites"; COLLECTIONS -> "Collections"; else -> "All Games" }
+
+    /** A cover's picture in [card], or one of the cards after them: a dim collage of its games with its mark and name. */
     private fun drawCoverFace(canvas: Canvas, index: Int, radius: Float) {
         canvas.save()
         clip.reset(); clip.addRoundRect(card, radius, radius, Path.Direction.CW)
@@ -1023,9 +1048,11 @@ internal class GlowHomeView(
             else drawName(canvas, recent[index].second.title)
             GlowStyle.drawBadge(canvas, paint, text, recent[index].first.short, card, height.toFloat())
         } else {
+            val key = CARDS[index - recent.size]
+            val collage = when (key) { FAVOURITES -> favouriteCovers; COLLECTIONS -> collectionCovers; else -> covers }
             val halfW = card.width() / 2f; val halfH = card.height() / 2f
             for (i in 0 until 4) {
-                val cover = covers[i] ?: continue
+                val cover = collage?.get(i) ?: continue
                 val left = card.left + (i % 2) * halfW; val top = card.top + (i / 2) * halfH
                 GlowStyle.drawFill(canvas, paint, cover, left, top, left + halfW, top + halfH, 110)
             }
@@ -1034,17 +1061,35 @@ internal class GlowHomeView(
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = card.width() * 0.028f
             paint.color = Color.argb(235, 255, 255, 255)
-            for (i in 0 until 4) {
-                val left = cx + if (i % 2 == 0) -space / 2f - side else space / 2f
-                val top = cy + if (i / 2 == 0) -space / 2f - side else space / 2f
-                canvas.drawRect(left, top, left + side, top + side, paint)
+            when (key) {
+                FAVOURITES -> {
+                    val r = side + space / 2f
+                    mark.reset()
+                    mark.moveTo(cx, cy + r)
+                    mark.cubicTo(cx - r * 1.6f, cy, cx - r * 0.95f, cy - r * 1.35f, cx, cy - r * 0.45f)
+                    mark.cubicTo(cx + r * 0.95f, cy - r * 1.35f, cx + r * 1.6f, cy, cx, cy + r)
+                    mark.close()
+                    canvas.drawPath(mark, paint)
+                }
+                COLLECTIONS -> {
+                    // A stack: one card whole, the edges of two more behind it.
+                    val r = side + space / 2f; val round = card.width() * 0.03f
+                    canvas.drawRoundRect(cx - r, cy - r * 0.35f, cx + r, cy + r, round, round, paint)
+                    canvas.drawLine(cx - r * 0.8f, cy - r * 0.68f, cx + r * 0.8f, cy - r * 0.68f, paint)
+                    canvas.drawLine(cx - r * 0.6f, cy - r, cx + r * 0.6f, cy - r, paint)
+                }
+                else -> for (i in 0 until 4) {
+                    val left = cx + if (i % 2 == 0) -space / 2f - side else space / 2f
+                    val top = cy + if (i / 2 == 0) -space / 2f - side else space / 2f
+                    canvas.drawRect(left, top, left + side, top + side, paint)
+                }
             }
             paint.style = Paint.Style.FILL
             text.typeface = GlowStyle.MEDIUM
             text.textSize = card.width() * 0.1f
             text.color = Color.WHITE
             text.textAlign = Paint.Align.CENTER
-            canvas.drawText("All Games", cx, card.top + card.height() * 0.76f, text)
+            canvas.drawText(cardName(key), cx, card.top + card.height() * 0.76f, text)
             text.textAlign = Paint.Align.LEFT
         }
         canvas.restore()
@@ -1361,7 +1406,11 @@ internal class GlowHomeView(
         private const val SETTINGS_ORDER_KEY = "glowHomeSettingsOrder"
         /** With no recent games: the first system, after the three cards above and the Library tab's own four. */
         const val FIRST_SYSTEM = 7
+        const val FAVOURITES = "favourites"
+        const val COLLECTIONS = "collections"
         const val ALL_GAMES = "allGames"
+        /** The cards after the recent games, in order. */
+        private val CARDS = listOf(ALL_GAMES, FAVOURITES, COLLECTIONS)
         const val THEATRE = "theatre"
         const val REMOTE_PLAY = "remotePlay"
         const val APPS = "apps"

@@ -24,6 +24,7 @@ internal object GameShortcuts {
     private fun write(context: Context, key: String, games: List<CustomCollections.Entry>) {
         val data = CustomCollections.encode(listOf(CustomCollections.Collection(key, key, games)))
         UserDataStore.put(context, SECTION, key, if (games.isEmpty()) null else data.toString())
+        CustomCollections.version++
     }
 
     fun recent() = read(RECENT_KEY)

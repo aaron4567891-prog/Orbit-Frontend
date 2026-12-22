@@ -8,6 +8,8 @@ import java.util.UUID
 internal object CustomCollections {
     private const val SECTION = "library"
     private const val KEY = "customCollections"
+    /** Counts the changes to the collections and the favourites, so what shows them can tell when to read them again. */
+    @Volatile var version = 0
 
     data class Entry(val systemId: String, val uri: String, val title: String) {
         constructor(system: SystemSpec, game: Game) : this(system.id, game.uri.toString(), game.title)
@@ -81,6 +83,6 @@ internal object CustomCollections {
     private fun update(context: Context, change: (List<Collection>) -> List<Collection>) {
         val previous = list(context)
         val next = change(previous)
-        if (next != previous) UserDataStore.put(context, SECTION, KEY, encode(next))
+        if (next != previous) { UserDataStore.put(context, SECTION, KEY, encode(next)); version++ }
     }
 }

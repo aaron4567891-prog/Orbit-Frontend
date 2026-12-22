@@ -124,6 +124,10 @@ open class MainActivity : Activity() {
         return when (home.focusedLibraryTile) {
             GlowHomeView.ALL_GAMES -> CompanionBrowse("glowAllGames", "All Games",
                 "${populated.sumOf { pages[it.id]?.games?.size ?: 0 }} games", iconResource = R.drawable.ic_companion_search)
+            GlowHomeView.FAVOURITES -> CompanionBrowse("glowFavourites/${CustomCollections.version}", "Favourites",
+                gamesLabel(listedGames(GameShortcuts.favourites()).size), iconResource = R.drawable.ic_companion_star)
+            GlowHomeView.COLLECTIONS -> CompanionBrowse("glowCollections/${CustomCollections.version}", "Collections",
+                CustomCollections.list(this).size.let { if (it == 1) "1 collection" else "$it collections" }, iconResource = R.drawable.ic_companion_apps)
             GlowHomeView.THEATRE -> shelfBrowse(0)
             GlowHomeView.REMOTE_PLAY -> shelfBrowse(1)
             GlowHomeView.APPS -> CompanionBrowse("glowApps", "Apps", "Android apps", iconResource = R.drawable.ic_companion_apps)
@@ -1053,6 +1057,7 @@ open class MainActivity : Activity() {
      * L1 or R1 opens the next one with its covers already in place. From All Games, the first system is next.
      */
     private fun warmNeighbourTabs() {
+        if (allGames && gameListId != null) return
         val order = tabSystems
         val at = if (allGames) -1 else order.indexOf(system)
         val picks = listOf(at + 1, at - 1).mapNotNull(order::getOrNull).flatMap { spec ->
@@ -1151,7 +1156,7 @@ open class MainActivity : Activity() {
         // already the one underneath (the shelf was opened from it), the shelf just goes.
         val first = tabSystems.firstOrNull()
         val already = deckLibrary != null && library && activeTab == 0 &&
-            if (next < 0) allGames else !allGames && first != null && system == first
+            if (next < 0) allGames && gameListId == null else !allGames && first != null && system == first
         closeShelf()
         if (already) return
         // The shelf's tab row was on screen, so its bar slides along to the page it steps to.
@@ -1209,8 +1214,59 @@ open class MainActivity : Activity() {
     private var allGamesCursor = 0
 
     /** Opens the library on the list of every system's games. */
-    private fun openAllGames() {
+    private fun openAllGames() = openGameList(null)
+
+    /** Which list the library shows in place of every game: the favourites, or a collection by its ID. */
+    private var gameListId: String? = null
+    private val FAVOURITES_LIST = "favourites"
+    /** The games [entries] name that are still in the library, by title. */
+    private fun listedGames(entries: List<CustomCollections.Entry>): List<Pair<SystemSpec, Game>> {
+        val byId = systems.associateBy { it.id }
+        return entries.groupBy { it.systemId }.flatMap { (id, wanted) ->
+            val spec = byId[id] ?: return@flatMap emptyList()
+            val uris = wanted.mapTo(HashSet()) { it.uri }
+            pages[id]?.games.orEmpty().filter { it.uri.toString() in uris }.map { spec to it }
+        }.sortedBy { it.second.title.lowercase() }
+    }
+    private class GameList(val id: String, val name: String, val games: List<Pair<SystemSpec, Game>>)
+    private var gameListsRead: Triple<Int, Any, List<GameList>>? = null
+    /** The favourites, then each collection: the ones with a game to show. */
+    private fun gameLists(): List<GameList> {
+        val version = CustomCollections.version
+        gameListsRead?.let { (was, library, lists) -> if (was == version && library === pages) return lists }
+        val lists = listOf(GameList(FAVOURITES_LIST, "Favourites", listedGames(GameShortcuts.favourites()))) +
+            CustomCollections.list(this).map { GameList(it.id, it.name, listedGames(it.games)) }
+        return lists.filter { it.games.isNotEmpty() }.also { gameListsRead = Triple(version, pages, it) }
+    }
+    private fun gamesLabel(count: Int) = if (count == 1) "1 game" else "$count games"
+
+    /** The Favourites card. */
+    private fun openFavourites() {
+        if (gameLists().any { it.id == FAVOURITES_LIST }) openGameList(FAVOURITES_LIST)
+        else showNotice("No favourites yet", "Press Y on a game and choose Add to favourites.")
+    }
+
+    /** The Collections card: the first collection, with the others on the tabs beside it. */
+    private fun openCollections() {
+        val first = gameLists().firstOrNull { it.id != FAVOURITES_LIST }
+        if (first != null) openGameList(first.id)
+        else showNotice("No games in a collection yet", "Press Y on a game and choose Collections to add it to one.")
+    }
+
+    /** After the favourites or a collection change: the list on screen follows, and one left empty closes. */
+    private fun refreshGameList() {
+        if (!library || activeTab != 0 || !allGames || gameListId == null || deckLibrary == null) return
+        val now = gameLists().firstOrNull { it.id == gameListId }?.games
+        if (now == null) { deckPageOpen = false; returnToPreviousPage(); return }
+        if (now == gameListShown) return
+        tabViews.remove(6)?.let { screenHost?.removeView(it) }; tabFocus.remove(6)
+        render()
+    }
+    private var gameListShown: List<Pair<SystemSpec, Game>>? = null
+
+    private fun openGameList(id: String?) {
         val first = populated.firstOrNull { pages[it.id] != null } ?: return
+        gameListId = id
         allGamesCursor = 0
         openSystem(systems.indexOf(first), all = true)
     }
@@ -1252,6 +1308,13 @@ open class MainActivity : Activity() {
     }
 
     private fun switchGameListSystem(step: Int) {
+        if (deckLibrary != null && allGames && gameListId != null) {
+            // The favourites and the collections have tabs of their own, apart from the systems'.
+            val lists = gameLists()
+            if (lists.size < 2) return
+            openGameList(lists[Math.floorMod(lists.indexOfFirst { it.id == gameListId } + step, lists.size)].id)
+            return
+        }
         // The glow look's library has the list of every game as its first tab, before the systems.
         val order = tabSystems
         if (deckLibrary != null && OrbitPalette.glass && order.isNotEmpty()) {
@@ -1790,6 +1853,8 @@ open class MainActivity : Activity() {
             // Recents can cover a still-resumed Home activity. Reassert the
             // frontend rate when its window returns, on either display.
             if(ready || showingCompanion)FrontendRefreshRate.apply(this)
+            // Settings may have changed what the open list, or Home's cards, hold.
+            if (ready && !showingCompanion) { if (systemQuickMenu == null) refreshGameList(); glowHome?.invalidate() }
             if (!showingCompanion) updateSystemsMusic()
             if (windowManager.defaultDisplay.displayId == android.view.Display.DEFAULT_DISPLAY) ThorAudioFocus.topScreenFocused()
         }
@@ -5261,7 +5326,11 @@ open class MainActivity : Activity() {
     }
 
     private fun renderAllGames(theme: OrbitThemes.Theme) {
-        val entries = allGamesEntries()
+        val lists = if (gameListId == null) emptyList() else gameLists()
+        val list = lists.firstOrNull { it.id == gameListId }
+        if (list == null) gameListId = null
+        gameListShown = list?.games
+        val entries = list?.games ?: allGamesEntries()
         if (entries.isEmpty()) { allGames = false; renderDeckLibrary(theme); return }
         allGamesCursor = allGamesCursor.coerceIn(entries.indices)
         // The rest of the page (the options menu, the other screen, Play) works on the current system and game.
@@ -5276,9 +5345,10 @@ open class MainActivity : Activity() {
             gameCursor = games.indexOf(game).coerceAtLeast(0)
         }
         follow(allGamesCursor)
-        val tabs = listOf("All Games" to entries.size) + glowLeadTabs.drop(1).map { it to 0 } + tabSystems.map { it.title to (pages[it.id]?.games?.size ?: 0) }
+        val tabs = if (list != null) lists.map { it.name to it.games.size }
+            else listOf("All Games" to entries.size) + glowLeadTabs.drop(1).map { it to 0 } + tabSystems.map { it.title to (pages[it.id]?.games?.size ?: 0) }
         lateinit var view: DeckLibraryView
-        view = DeckLibraryView(this, theme, entries[allGamesCursor].first, entries.map { it.second }, tabs, 0, gameLogos, allGamesCursor, deckPageOpen,
+        view = DeckLibraryView(this, theme, entries[allGamesCursor].first, entries.map { it.second }, tabs, lists.indexOf(list).coerceAtLeast(0), gameLogos, allGamesCursor, deckPageOpen,
             selected = ::follow,
             settled = { index ->
                 DualScreenCoordinator.refreshMedia()
@@ -5287,7 +5357,7 @@ open class MainActivity : Activity() {
             pageChanged = { deckPageOpen = it },
             play = { index -> follow(index); chooseEmulator(entries[index].second, spec = entries[index].first) },
             systemOf = { entries[it].first },
-            heading = "All Games")
+            heading = list?.name ?: "All Games")
         showDeckLibrary(view)
     }
 
@@ -5324,7 +5394,12 @@ open class MainActivity : Activity() {
     private fun homeLayoutReel(): View = HomeLayoutReel(this, GlowHomeView(this, OrbitThemes.current(), homeRecent(), homeSystems(), gameLogos,
         { pages[it.id]?.games?.size ?: 0 }, glowSettings.map { it.first }, 0,
         selected = {}, settled = { _, _ -> }, openGame = { _, _ -> }, openSystem = {}, openLibrary = {}, search = {}, openApps = {},
-        theatreCount = shelfApps(0).size, openTheatre = {}, openRemotePlay = {}, play = { _, _ -> }, openSettings = {}))
+        theatreCount = shelfApps(0).size, openTheatre = {}, openRemotePlay = {}, play = { _, _ -> }, openSettings = {}, listed = ::homeListed))
+
+    /** The games whose covers stand behind Home's Favourites and Collections cards. */
+    private fun homeListed() = gameLists().let { lists ->
+        lists.firstOrNull { it.id == FAVOURITES_LIST }?.games.orEmpty() to lists.filter { it.id != FAVOURITES_LIST }.flatMap { it.games }.distinct()
+    }
 
     /** The Home view: recently played games, then every system, with the selected one large above. */
     private fun renderHome(theme: OrbitThemes.Theme) {
@@ -5343,6 +5418,9 @@ open class MainActivity : Activity() {
                 openSystem = ::openBrowseSystem,
                 systemOptions = ::showSystemQuickMenu,
                 openLibrary = ::openAllGames,
+                listed = ::homeListed,
+                openFavourites = ::openFavourites,
+                openCollections = ::openCollections,
                 search = ::showGameSearch,
                 openApps = { navigateTab(1) },
                 theatreCount = shelfApps(0).size,
@@ -5621,6 +5699,7 @@ open class MainActivity : Activity() {
                 runCatching { GameShortcuts.setFavourite(this, gameSystem, game, !GameShortcuts.isFavourite(gameSystem, game)) }
                     .onSuccess { refreshShortcutTiles() }.onFailure(::showDataError)
             },
+            QuickMenuOverlay.Action({ "Collections" }) { overlay.openPage("Collections", collectionActions(gameSystem, game)) },
             QuickMenuOverlay.Action({ "Rename" }, closes = true) { renameGame(gameSystem, game) }
         )
         if (GameNames.custom(gameSystem, game) != null) {
@@ -5648,9 +5727,28 @@ open class MainActivity : Activity() {
             spinning.forEach { it.pauseSpin(false) }
             systemQuickMenu = null
             (activeGameWheel() ?: deckLibrary ?: gameList)?.requestFocus()
+            refreshGameList()
         }
         systemQuickMenu = overlay
         overlay.open()
+    }
+
+    /** The Y menu's collections: choosing one adds the game to it or takes it out. */
+    private fun collectionActions(spec: SystemSpec, game: Game): List<QuickMenuOverlay.Action> {
+        val entry = CustomCollections.Entry(spec, game)
+        fun member(id: String) = CustomCollections.list(this).firstOrNull { it.id == id }?.contains(entry) == true
+        return CustomCollections.list(this).map { collection ->
+            var included = collection.contains(entry)
+            QuickMenuOverlay.Action({ if (included) "✓  ${collection.name}" else collection.name }) {
+                runCatching { CustomCollections.setMember(this, collection.id, entry, !included) }.onFailure(::showDataError)
+                included = member(collection.id)
+            }
+        } + QuickMenuOverlay.Action({ "New collection" }, closes = true) {
+            editFields("New collection", listOf(InputField("Collection name"))) { values ->
+                CustomCollections.create(this, values.single(), entry)
+                refreshGameList()
+            }
+        }
     }
 
     /** Asks for a new name for [game], shown only in Retro Cove: its file keeps its own name. */

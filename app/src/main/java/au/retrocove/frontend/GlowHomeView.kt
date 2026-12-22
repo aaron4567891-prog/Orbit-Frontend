@@ -79,8 +79,8 @@ internal class GlowHomeView(
      * Apps) and a "system:" key for each system, then the settings sections by name. X picks a tile up to move it.
      */
     private val orders = listOf(
-        ordered(LIBRARY_ORDER_KEY, listOf(ALL_GAMES, THEATRE, REMOTE_PLAY, APPS) + systems.map { SYSTEM + it.id }),
-        ordered(SETTINGS_ORDER_KEY, settings))
+        (listOf(ALL_GAMES, THEATRE, REMOTE_PLAY, APPS) + systems.map { SYSTEM + it.id }).let { if (sample) it.toMutableList() else ordered(LIBRARY_ORDER_KEY, it) },
+        if (sample) settings.toMutableList() else ordered(SETTINGS_ORDER_KEY, settings))
     private val systemsById = systems.associateBy { it.id }
     private val library get() = orders[0].size
     private fun systemTile(index: Int) = orders[0].getOrNull(index)?.takeIf { it.startsWith(SYSTEM) }?.let { systemsById[it.removePrefix(SYSTEM)] }
@@ -206,8 +206,11 @@ internal class GlowHomeView(
     private val wides = Art("fanart", "screenshot")
     private val logos = Art("marquee", null)
 
+    /** For a view drawn off screen, which is never attached: asks for the picture behind the selection. */
+    fun prepareOffscreen() = updateBackground()
+
     /** The arrangement; every one but the default parks the tabs and tiles while a recent game is selected. */
-    var layout = GlowHomeLayout.selected()
+    var layout = if (sample) GlowHomeLayout.DEFAULT else GlowHomeLayout.selected()
         set(value) {
             if (field == value) return
             field = value
@@ -410,6 +413,15 @@ internal class GlowHomeView(
             if (next !in 0 until topCount || next == top) return
             top = next
         }
+        moved()
+    }
+
+    /** Goes up to the recent games, the only place the layouts differ: among the tiles below they all look the same. */
+    fun showRecent() {
+        if (!below && top == 0) return
+        if (moving) stopMoving()
+        below = false
+        top = 0
         moved()
     }
 
@@ -1347,6 +1359,8 @@ internal class GlowHomeView(
         }
         private const val LIBRARY_ORDER_KEY = "glowHomeLibraryOrder"
         private const val SETTINGS_ORDER_KEY = "glowHomeSettingsOrder"
+        /** With no recent games: the first system, after the three cards above and the Library tab's own four. */
+        const val FIRST_SYSTEM = 7
         const val ALL_GAMES = "allGames"
         const val THEATRE = "theatre"
         const val REMOTE_PLAY = "remotePlay"

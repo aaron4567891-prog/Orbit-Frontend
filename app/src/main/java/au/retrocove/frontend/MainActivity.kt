@@ -5320,17 +5320,6 @@ open class MainActivity : Activity() {
 
     private fun homeSystems() = browsingSystems.filter { it != retroAchievementsSystem && !SystemTiles.isTile(it) }
 
-    /** The player's own recent games, systems and library, so the theme gallery's pictures show them. */
-    internal fun themeSamples(): ThemeSamples? {
-        val recent = homeRecent()
-        val shown = homeSystems().filter { (pages[it.id]?.games?.size ?: 0) > 0 }
-        val first = recent.firstOrNull() ?: shown.firstNotNullOfOrNull { spec -> pages[spec.id]?.games?.firstOrNull()?.let { spec to it } }
-            ?: return null
-        val spec = first.first
-        return ThemeSamples(recent.ifEmpty { listOf(first) }, shown.ifEmpty { listOf(spec) }, { pages[it.id]?.games?.size ?: 0 },
-            spec, pages[spec.id]?.games.orEmpty().take(60), gameLogos, glowSettings.map { it.first }, shelfApps(0).size)
-    }
-
     /** Ember's Home in each layout in turn, drawn from the real recent games, for the Home layout setting. */
     private fun homeLayoutReel(): View = HomeLayoutReel(this, GlowHomeView(this, OrbitThemes.current(), homeRecent(), homeSystems(), gameLogos,
         { pages[it.id]?.games?.size ?: 0 }, glowSettings.map { it.first }, 0,
@@ -6156,10 +6145,14 @@ open class MainActivity : Activity() {
     /** Animations for Systems and the game list. Views are chosen from the Y menu on the page they belong to. */
     private fun appearanceLinks(menu: EmulatorSettings.MenuWindow, reopen: () -> Unit): List<SettingsLink> = listOfNotNull(
         // Only the glow look's Home has arrangements to choose between.
-        if (OrbitPalette.glass) SettingsLink("Home layout", "Choose how Home is arranged. The change applies immediately.", "Home screen",
+        if (OrbitPalette.glass) SettingsLink("Home layout", "Choose how Home looks while a recent game is selected. The change applies immediately.", "Home screen",
             dropdown = Dropdown(GlowHomeLayout.entries.map { it.label }, { GlowHomeLayout.selected().ordinal }) { index ->
                 val layout = GlowHomeLayout.entries[index]
-                runCatching { GlowHomeLayout.save(this, layout) }.onSuccess { glowHome?.layout = layout }.onFailure(::showDataError)
+                runCatching { GlowHomeLayout.save(this, layout) }.onSuccess {
+                    // Settings is opened from the tiles, so Home would come back looking no different.
+                    homeCursor = 0
+                    glowHome?.run { this.layout = layout; showRecent() }
+                }.onFailure(::showDataError)
             }, media = ::homeLayoutReel) else null,
     ) + if (OrbitPalette.glass) emptyList() else animationLinks(menu, reopen)
 

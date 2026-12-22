@@ -7,10 +7,6 @@ import android.view.*
 import android.widget.*
 import java.util.concurrent.Executors
 
-/** The player's own games for the theme gallery's pictures: recent games, systems, one system's library and its art. */
-internal class ThemeSamples(val recent: List<Pair<SystemSpec, Game>>, val systems: List<SystemSpec>, val count: (SystemSpec) -> Int,
-    val spec: SystemSpec, val games: List<Game>, val artwork: GameLogoRows, val settings: List<String>, val theatreCount: Int)
-
 /** Gallery and authoring for original Orbit themes. */
 class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,private val exit:(()->Unit)?=null,
     private val changed:()->Unit) {
@@ -20,9 +16,14 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
         private val looks=HashMap<String,Bitmap>()
         /** How many times a look is drawn again while its covers and fan art arrive, half a second apart. */
         private const val LOOK_RENDERS=8
+        /** The systems the pictures show: the same well-known ones for everyone, never the player's own library. */
+        private val SAMPLE_SYSTEMS=listOf("psx","snes","gba","n64","genesis","nes","ps2","dreamcast","psp","nds","gb","gbc","saturn","gc","wii",
+            "n3ds","mastersystem","gamegear")
+        private const val SAMPLE_COUNT=184
+        private var sampleArt:GameLogoRows?=null
+        /** The sample games have no art to find; one loader answers for all the pictures. */
+        private fun sampleArt(context:android.content.Context)=sampleArt ?: GameLogoRows(context.applicationContext).also { sampleArt=it }
     }
-    /** The player's own games, when Orbit has them; the pictures fall back to sample names without. */
-    private val samples=(activity as? MainActivity)?.themeSamples()
     /** Looks still being drawn as their art arrives: the screen drawn off screen, its latest picture and how often it was drawn. */
     private class Building(val view:View, var picture:Bitmap?=null, var renders:Int=0)
     private val building=HashMap<String,Building>()
@@ -96,13 +97,12 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
         }
     }
     /**
-     * Slate's and Ember's own Home and game list, drawn off screen at the screen's size from the player's own games
-     * and shrunk, so a preview looks just as the theme will. It is drawn again a few times as the covers and fan art
-     * arrive, then kept. Other looks, and the two-screen layout, are sketched instead. Null until there is a picture.
+     * Slate's and Ember's own Home and game list, drawn off screen at the screen's size from sample systems and games
+     * and shrunk, so a preview shows the theme's own look. It is drawn again a few times as the systems' pictures arrive, then kept. Other looks, and the two-screen layout, are sketched instead. Null until there is a picture.
      */
     private fun lookPreview(theme:OrbitThemes.Theme,games:Boolean):Pair<Bitmap,Boolean>? {
         if(!DeckStyle.active(theme) || theme.libraryScreen=="bottom")return null
-        val key="${theme.id}/$games/${theme.background}/${theme.accent}/${samples?.recent?.firstOrNull()?.second?.uri}"
+        val key="${theme.id}/$games/${theme.background}/${theme.accent}"
         looks[key]?.let { return it to true }
         val metrics=activity.resources.displayMetrics
         val w=maxOf(metrics.widthPixels,metrics.heightPixels).coerceAtLeast(960); val h=(w*9/16)
@@ -117,37 +117,40 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
         } }.getOrNull() ?: return look.picture?.let { it to false }
         look.picture=drawn
         look.renders++
-        val done=samples==null || look.renders>=LOOK_RENDERS
+        val done=look.renders>=LOOK_RENDERS
         if(done) { looks[key]=drawn;building.remove(key) }
         return drawn to done
     }
 
-    /** The theme's own screen for a preview: Home, or the first system's game list, with the player's games. */
+    /** The theme's own screen for a preview: Home, or the first system's game list, as it comes, with sample games. */
     private fun lookView(theme:OrbitThemes.Theme,games:Boolean):View {
-        val own=samples
-        val picks=own?.systems?.take(8) ?: listOf("psx","snes","gba","n64","genesis").mapNotNull { id -> SystemCatalog.entries.firstOrNull { it.id==id } }
-        val spec=own?.spec ?: picks.first()
-        val sample=own?.games?.takeIf { it.isNotEmpty() } ?: listOf("Crash Bandicoot: Warped","Final Fantasy VII","Gran Turismo","Spyro the Dragon",
+        val picks=SAMPLE_SYSTEMS.mapNotNull { id -> SystemCatalog.entries.firstOrNull { it.id==id } }.take(8)
+        val spec=picks.first()
+        val sample=listOf("Crash Bandicoot: Warped","Final Fantasy VII","Gran Turismo","Spyro the Dragon",
             "Tekken 3","Metal Gear Solid","Ape Escape","MediEvil","Driver","Resident Evil 2","Silent Hill","Tony Hawk's Pro Skater 2")
             .mapIndexed { i,title -> Game(title,android.net.Uri.parse("orbit-preview://game/$i")) }
-        val recent=own?.recent ?: sample.take(4).map { spec to it }
-        val count:(SystemSpec)->Int=own?.count ?: { 184 }
-        val artwork=own?.artwork ?: GameLogoRows(activity)
+        val count:(SystemSpec)->Int={ SAMPLE_COUNT }
+        val artwork=sampleArt(activity)
         return when {
             games -> DeckLibraryView(activity,theme,spec,sample,picks.map { it.title to count(it) },picks.indexOf(spec).coerceAtLeast(0),
                 artwork,0,false,{},{},{},{}).also { it.prepareOffscreen() }
-            DeckStyle.glow(theme) -> GlowHomeView(activity,theme,recent.take(6),picks,artwork,count,
-                own?.settings ?: listOf("General","Libraries","Performance","Integrations"),0,{},{ _,_ -> },{ _,_ -> },{},{},{},{},{},
-                own?.theatreCount ?: 5,{},{},{ _,_ -> })
-            else -> HomeView(activity,theme,recent.take(6),picks,artwork,count,0,{},{ _,_ -> },{ _,_ -> },{})
+            // No recent game: a system is selected, so the picture behind is that system's own.
+            DeckStyle.glow(theme) -> GlowHomeView(activity,theme,emptyList(),picks,artwork,count,
+                listOf("General","Libraries","Performance","Integrations"),GlowHomeView.FIRST_SYSTEM,{},{ _,_ -> },{ _,_ -> },{},{},{},{},{},
+                5,{},{},{ _,_ -> },sample=true).also { it.prepareOffscreen() }
+            else -> HomeView(activity,theme,emptyList(),picks,artwork,count,0,{},{ _,_ -> },{ _,_ -> },{}).also { it.prepareOffscreen() }
         }
     }
 
     /** A theme's picture, a screen's shape, as the gallery draws it: for the welcome setup's choice of look. */
     internal fun picture(theme: OrbitThemes.Theme): View = preview(theme, screenShape = true)
 
-    /** [screenShape] makes the preview as tall as a screen of its width, so the whole picture shows. */
-    private fun preview(theme:OrbitThemes.Theme,games:Boolean=false,screenShape:Boolean=false)=object:View(activity) {
+    /**
+     * The theme as it comes, without the player's games, colours or artwork. [screenShape] makes the preview as tall as
+     * a screen of its width, so the whole picture shows.
+     */
+    private fun preview(theme:OrbitThemes.Theme,games:Boolean=false,screenShape:Boolean=false)=draw(OrbitThemes.asDesigned(theme),games,screenShape)
+    private fun draw(theme:OrbitThemes.Theme,games:Boolean,screenShape:Boolean)=object:View(activity) {
         val paint=Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {
             if(!screenShape) { super.onMeasure(widthMeasureSpec,heightMeasureSpec);return }
@@ -155,19 +158,8 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
             setMeasuredDimension(w,w*9/16)
         }
         val split=theme.libraryScreen=="bottom"
-        // The player's own systems and games where Orbit has them, so the sketch shows their library.
-        val spec=samples?.spec ?: SystemSpec("psx","PlayStation","PS","",emptySet())
-        val consoles=samples?.systems?.take(18) ?: listOf(spec,SystemSpec("snes","Super Nintendo","SNES","",emptySet()),
-            SystemSpec("gba","Game Boy Advance","GBA","",emptySet()))
-        val titles=samples?.games?.takeIf { it.isNotEmpty() }?.take(18)
-        val pictures=HashMap<String,Bitmap?>()
-        /** A game's picture from the player's scraped art, asked for once and drawn when it arrives. */
-        fun picture(game:Game,type:String,fallback:String?):Bitmap? {
-            val own=samples ?: return null
-            val key="${game.uri}/$type"
-            if(key !in pictures) { pictures[key]=null;own.artwork.artwork(spec,game,type,fallback,Any()) { pictures[key]=it;invalidate() } }
-            return pictures[key]
-        }
+        val spec=SystemCatalog.entries.firstOrNull { it.id=="psx" } ?: SystemSpec("psx","PlayStation","PS","",emptySet())
+        val consoles=SAMPLE_SYSTEMS.mapNotNull { id -> SystemCatalog.entries.firstOrNull { it.id==id } }.ifEmpty { listOf(spec) }
         override fun onDraw(canvas:Canvas) {
             val scale = minOf(width / 960f, height / 540f)
             canvas.drawColor(theme.background)
@@ -195,7 +187,7 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
             if(split) {
                 drawSplitTiles(canvas)
             } else if(games) {
-                val labels=titles?.take(6)?.map { it.title } ?: listOf("007: The World Is Not Enough","Crash Bandicoot: Warped","Final Fantasy VII","Gran Turismo","Spyro the Dragon")
+                val labels=listOf("007: The World Is Not Enough","Crash Bandicoot: Warped","Final Fantasy VII","Gran Turismo","Spyro the Dragon")
                 paint.textSize=20f
                 labels.forEachIndexed { i,name ->
                     paint.color=if(i==1)theme.accent else theme.text
@@ -203,25 +195,11 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
                 }
                 paint.style=Paint.Style.STROKE;paint.strokeWidth=2f;paint.color=theme.accent
                 canvas.drawRoundRect(RectF(32f,150f,418f,208f),6f,6f,paint);paint.style=Paint.Style.FILL
-                // The selected game's own screenshot and cover, as its media view shows them.
-                val chosen=titles?.getOrNull(1) ?: titles?.firstOrNull()
-                val area=RectF(460f,100f,914f,435f)
-                val shot=chosen?.let { picture(it,"screenshot","fanart") }
-                if(shot!=null) {
-                    val clip=canvas.save()
-                    canvas.clipPath(Path().apply { addRoundRect(area,14f,14f,Path.Direction.CW) })
-                    OrbitThemeArtwork.drawImage(canvas,shot,area,true)
-                    canvas.restoreToCount(clip)
-                    chosen.let { picture(it,"cover","3dbox") }?.let { cover ->
-                        val h=area.height()*0.62f; val w=h*cover.width/cover.height
-                        OrbitThemeArtwork.drawImage(canvas,cover,RectF(area.right-w-16f,area.bottom-h-16f,area.right-16f,area.bottom-16f))
-                    }
-                } else OrbitSystemArtwork.draw(canvas,area,spec,theme)
+                OrbitSystemArtwork.draw(canvas,RectF(460f,100f,914f,435f),spec,theme)
             } else if(theme.systemLayout=="artwork" || OrbitThemeArtwork.image(activity,theme,"hero",spec)!=null) {
                 paint.color=theme.text;paint.textSize=45f;paint.typeface=Typeface.DEFAULT_BOLD
                 canvas.drawText(android.text.TextUtils.ellipsize(spec.title,android.text.TextPaint(paint),400f,android.text.TextUtils.TruncateAt.END).toString(),38f,235f,paint)
-                val games=samples?.count?.invoke(spec) ?: 184
-                paint.typeface=Typeface.DEFAULT;paint.color=theme.muted;paint.textSize=19f;canvas.drawText(if(games==1)"1 game" else "$games games",38f,281f,paint)
+                paint.typeface=Typeface.DEFAULT;paint.color=theme.muted;paint.textSize=19f;canvas.drawText("$SAMPLE_COUNT games",38f,281f,paint)
                 // The next systems along, as small marks under the selected one.
                 consoles.filter { it!=spec }.take(4).forEachIndexed { i,next ->
                     val mark=RectF(38f+i*96f,330f,118f+i*96f,410f)
@@ -247,12 +225,9 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
                 paint.color=theme.text
                 canvas.drawRoundRect(tile,17f,17f,paint)
                 val icon=RectF(tile).apply { inset(inset,inset) }
-                val cover=if(games) titles?.getOrNull(index)?.let { picture(it,"cover","3dbox") } else null
                 if(!games && index<consoles.size) {
                     OrbitConsoleImages.cached(consoles[index])?.let { OrbitThemeArtwork.drawImage(canvas,it,icon) }
                         ?: OrbitSystemArtwork.draw(canvas,icon,consoles[index],theme)
-                } else if(cover!=null) {
-                    OrbitThemeArtwork.drawImage(canvas,cover,icon)
                 } else {
                     paint.color=if(index%3==0)theme.accent else if(index%3==1)theme.surface else theme.muted
                     canvas.drawRoundRect(icon,11f,11f,paint)
@@ -269,7 +244,7 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
                 canvas.drawRoundRect(RectF(32f,485f,928f,529f),14f,14f,paint)
                 paint.color=theme.text;paint.textSize=20f
                 canvas.drawText("‹ Systems",48f,514f,paint)
-                canvas.drawText(android.text.TextUtils.ellipsize(titles?.firstOrNull()?.title ?: "007: The World Is Not Enough",android.text.TextPaint(paint),720f,android.text.TextUtils.TruncateAt.END).toString(),185f,514f,paint)
+                canvas.drawText(android.text.TextUtils.ellipsize("007: The World Is Not Enough",android.text.TextPaint(paint),720f,android.text.TextUtils.TruncateAt.END).toString(),185f,514f,paint)
             }
         }
         init { contentDescription="${theme.name} · ${if(games)"Game list" else "Systems"} preview"

@@ -134,6 +134,9 @@ internal class HomeView(
         tick.run()
     }
 
+    /** For a view drawn off screen, which is never attached: asks for the picture behind the selection. */
+    fun prepareOffscreen() = updateBackground()
+
     /** Rereads playtime and achievements, after a session ends or progress arrives. */
     fun refreshInfo() {
         captions.clear()

@@ -105,6 +105,10 @@ object OrbitThemes {
     /** The themes as designed, before Ember's chosen colours are laid over them. */
     @Volatile private var designed=listOf(fallback)
     /** Lays the chosen glow colours over the themes again, after they change. */
+    /** The app's own themes as they come, before the player's artwork is added to them. */
+    @Volatile private var presets=emptyMap<String,Theme>()
+    /** [theme] without the player's colours or artwork, for its picture in the gallery; one they made is as they made it. */
+    fun asDesigned(theme:Theme)=presets[theme.id] ?: designed.firstOrNull { it.id==theme.id } ?: theme
     fun recolour(context:Context) { themes=designed.map { GlowColours.dress(context,it) } }
     fun list()=themes
     /** A theme being drawn as a preview, on the thread drawing it, so every part of the look draws in its colours. */
@@ -213,6 +217,7 @@ object OrbitThemes {
         context.assets.list("themes/native").orEmpty().filter { it.endsWith(".json") }.sorted().forEach { name ->
             context.assets.open("themes/native/$name").bufferedReader().use { parse(it.readText()) }.let { loaded[it.id]=it }
         }
+        presets=loaded.toMap()
         val saved=UserDataStore.nativeThemeSources(context).mapNotNull { source -> runCatching { parse(source) }.getOrNull() }
         saved.filterNot { it.id in retiredThemes }.forEach { theme ->
             val preset=loaded[theme.id]

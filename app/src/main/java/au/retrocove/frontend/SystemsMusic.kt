@@ -21,6 +21,16 @@ internal class SystemsMusic(private val context: Context) {
         private const val VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
         private val instances = java.util.Collections.newSetFromMap(java.util.WeakHashMap<SystemsMusic, Boolean>())
 
+        /** How long the end of the track plays over its beginning. */
+        const val BLEND_MS = 6000
+        /** Time allowed for opening the second player before the blend is due. */
+        private const val BLEND_LEAD_MS = 1500
+
+        /** How long to wait before opening the player that takes over, [remaining] ms from the track's end. */
+        internal fun blendWait(remaining: Int) = (remaining - BLEND_MS - BLEND_LEAD_MS).coerceAtLeast(0).toLong()
+        /** The blend's length once that player is ready: over before the old one runs out, and never a click. */
+        internal fun blendLength(remaining: Int) = (remaining - 200).coerceIn(260, BLEND_MS).toLong()
+
         fun refocusAll() = instances.toList().forEach { it.refocus() }
         fun anyHoldsFocus() = instances.any { it.hasFocus && it.canPlay() }
     }
@@ -58,6 +68,18 @@ internal class SystemsMusic(private val context: Context) {
     private var hasFocus = false
     private var player: MediaPlayer? = null
     private val playing get() = player != null
+    /** Opened near the track's end, to play its beginning over the last seconds of [player]. */
+    private var upcoming: MediaPlayer? = null
+    /** The player fading out while the next one, now [player], fades in. */
+    private var outgoing: MediaPlayer? = null
+    /** Held while they run: a fade that is collected as garbage is undone. */
+    private var fades = emptyList<android.media.VolumeShaper>()
+    private val blend = Runnable { blendIntoStart() }
+    private val endBlend = Runnable {
+        outgoing?.release()
+        outgoing = null
+        fades = emptyList()
+    }
     private val refocusNow = Runnable { refocusIfHeld() }
 
     private val attributes = AudioAttributes.Builder()
@@ -200,6 +222,7 @@ internal class SystemsMusic(private val context: Context) {
                         if (player !== next || !canPlay() || !hasFocus || focusPaused) return
                         applyMediaVolume()
                         startWithFade(next)
+                        watchForEnd()
                     }
                     // Start only once the seek has landed: starting first played a moment from the
                     // beginning of the track before jumping, which popped.
@@ -219,6 +242,77 @@ internal class SystemsMusic(private val context: Context) {
             Log.w("OrbitSystemsMusic", "Could not open the Systems track", failure)
             stop()
         }
+    }
+
+    /** The track stops at full volume, and looping it left a gap of most of a second: its end is blended into its start instead. */
+    private fun watchForEnd() {
+        handler.removeCallbacks(blend)
+        val remaining = remaining(player ?: return) ?: return
+        handler.postDelayed(blend, blendWait(remaining))
+    }
+
+    private fun remaining(of: MediaPlayer) = runCatching { of.duration - of.currentPosition }.getOrNull()
+
+    private fun blendIntoStart() {
+        val current = player ?: return
+        if (!prepared || !canPlay()) return
+        // Running behind the clock, after a stall.
+        if (blendWait(remaining(current) ?: return) > 500L) { watchForEnd(); return }
+        val next = MediaPlayer()
+        upcoming = next
+        fun abandon() {
+            if (upcoming !== next) return
+            upcoming = null
+            next.release()
+            // The current player loops by itself; try again at the end of its next round.
+            handler.removeCallbacks(blend)
+            handler.postDelayed(blend, 30_000L)
+        }
+        try {
+            next.setAudioAttributes(attributes)
+            context.resources.openRawResourceFd(R.raw.orbit_systems_music).use { next.setDataSource(it) }
+            next.setVolume(currentGain(), currentGain())
+            next.setOnPreparedListener {
+                if (upcoming === next && player === current) runCatching {
+                    next.isLooping = true
+                    val length = blendLength(remaining(current) ?: BLEND_MS)
+                    val rising = fade(next, length, rising = true)
+                    rising.apply(android.media.VolumeShaper.Operation.PLAY)
+                    next.start()
+                    upcoming = null
+                    outgoing = current
+                    player = next
+                    fades = listOf(rising)
+                    handler.postDelayed(endBlend, length + 50L)
+                    runCatching {
+                        val falling = fade(current, length, rising = false)
+                        fades = listOf(rising, falling)
+                        falling.apply(android.media.VolumeShaper.Operation.PLAY)
+                    }
+                    watchForEnd()
+                }.onFailure { abandon() }
+            }
+            next.setOnErrorListener { failed, what, extra ->
+                Log.w("OrbitSystemsMusic", "Could not blend the Systems track ($what, $extra)")
+                if (player === failed) playbackFailed() else abandon()
+                true
+            }
+            next.prepareAsync()
+        } catch (failure: Exception) {
+            Log.w("OrbitSystemsMusic", "Could not open the Systems track to blend", failure)
+            abandon()
+        }
+    }
+
+    /** A fade that keeps the two players together as loud as one. */
+    private fun fade(target: MediaPlayer, length: Long, rising: Boolean): android.media.VolumeShaper {
+        val times = FloatArray(9) { it / 8f }
+        val levels = FloatArray(9) { step ->
+            kotlin.math.sin((if (rising) step else 8 - step) / 8f * Math.PI.toFloat() / 2f).coerceIn(0f, 1f)
+        }
+        return target.createVolumeShaper(android.media.VolumeShaper.Configuration.Builder()
+            .setDuration(length).setCurve(times, levels)
+            .setInterpolatorType(android.media.VolumeShaper.Configuration.INTERPOLATOR_TYPE_LINEAR).build())
     }
 
     /** Starts [target] from silence, so resuming part-way through the track doesn't click. */
@@ -260,6 +354,8 @@ internal class SystemsMusic(private val context: Context) {
     private fun applyMediaVolume() {
         val gain = currentGain()
         player?.setVolume(gain, gain)
+        upcoming?.setVolume(gain, gain)
+        outgoing?.setVolume(gain, gain)
     }
 
     fun destroy() {
@@ -273,6 +369,11 @@ internal class SystemsMusic(private val context: Context) {
 
     /** Releases the player but remembers its position for the next one. */
     private fun releasePlayer() {
+        handler.removeCallbacks(blend)
+        handler.removeCallbacks(endBlend)
+        upcoming?.release()
+        upcoming = null
+        endBlend.run()
         val current = player ?: return
         if (prepared) resumeAt = runCatching { current.currentPosition }.getOrDefault(resumeAt)
         current.release()

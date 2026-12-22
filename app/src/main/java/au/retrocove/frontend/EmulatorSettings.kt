@@ -864,7 +864,7 @@ object EmulatorSettings {
                     val body = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         addView(header)
-                        addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+                        addView(content, LinearLayout.LayoutParams(-1, 0, 1f).apply { marginStart = sideRoom; marginEnd = sideRoom })
                     }
                     detailPanel = null
                     if (!glassTabs) row.addView(body, LinearLayout.LayoutParams(0, -1, 1f))

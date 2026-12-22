@@ -5726,6 +5726,7 @@ open class MainActivity : Activity() {
                 })
             },
             QuickMenuOverlay.Action({ "Choose emulator" }) { overlay.openPage("Emulator", emulatorActions({ overlay }, gameSystem, game)) },
+            QuickMenuOverlay.Action({ "Artwork" }, closes = true) { showGameArtwork(gameSystem, game) },
             QuickMenuOverlay.Action({ if (GameShortcuts.isFavourite(gameSystem, game)) "Remove from favourites" else "Add to favourites" }) {
                 runCatching { GameShortcuts.setFavourite(this, gameSystem, game, !GameShortcuts.isFavourite(gameSystem, game)) }
                     .onSuccess { refreshShortcutTiles() }.onFailure(::showDataError)
@@ -5762,6 +5763,21 @@ open class MainActivity : Activity() {
         }
         systemQuickMenu = overlay
         overlay.open()
+    }
+
+    /** The Y menu's artwork page: see, replace or remove each picture of [game]. */
+    private fun showGameArtwork(spec: SystemSpec, game: Game) {
+        if (startMenu?.isShowing == true) return
+        val menu = settingsMenuWindow(this, fullScreen = true, smoothSelection = true)
+        val page = { GameCustomArtworkPanel(this, menu, spec, game).showImages(menu.dialog::dismiss) }
+        if (OrbitPalette.glass) {
+            menu.sideRoom = dp(28)
+            menu.sidebar(listOf("Artwork"), 0, slideIn = false, leave = { menu.dialog.dismiss() }) { page() }
+        } else {
+            menu.tabs("Artwork", "${game.title} · ${spec.title}", listOf("Artwork"), 0) { page() }
+            page()
+        }
+        updateSystemsMusic()
     }
 
     /** The Y menu's collections: choosing one adds the game to it or takes it out. */
@@ -6238,7 +6254,8 @@ open class MainActivity : Activity() {
             "Performance" -> section("Performance", "Performance settings") { reopen -> animationLinks(menu, reopen) }
             // Ember's tabs: each shows the Orbit sections it holds on one page, with their links.
             "General" -> section("General", "General settings") { reopen ->
-                appearanceLinks(menu, reopen) + artworkLinks(menu, spec, game, reopen).map {
+                // A game's own artwork is changed from its Y menu.
+                appearanceLinks(menu, reopen) + artworkLinks(menu, spec, game, reopen).drop(if (game != null) 1 else 0).map {
                     SettingsLink(it.title, it.description, it.section, it.dropdown, atEnd = true, media = it.media, open = it.open)
                 }
             }

@@ -3257,12 +3257,14 @@ open class MainActivity : Activity() {
         data class Subpage(val title: String, val back: () -> Unit, val choices: List<Choice>? = null,
             val description: String = "", val screenMediaTypes: Boolean = false)
         var returnFromSubpage: (() -> Unit)? = null
+        /** Where B goes from the list itself, when the list is a page opened from another (the ROM folders). */
+        var listBack: (() -> Unit)? = null
         var embeddedView: View? = null
         var embeddedFocus: View? = null
         var embeddedKeys: ((KeyEvent) -> Boolean)? = null
         var embeddedConfirmDown: Long? = null
-        fun clearEmbeddedPage() {
-            embeddedView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        fun clearEmbeddedPage(keepShown: Boolean = false) {
+            if (!keepShown) embeddedView?.let { (it.parent as? ViewGroup)?.removeView(it) }
             embeddedView = null
             embeddedFocus = null
             embeddedKeys = null
@@ -3313,10 +3315,10 @@ open class MainActivity : Activity() {
          * Closes the page open in Ember's panel where it stands, leaving the list as it is: its rows are the page's
          * rows again. Selecting a row in the list does this, as in Winhanced, however the selection got there.
          */
-        fun closePanelPage() {
-            clearEmbeddedPage()
-            returnFromSubpage = null
-            glassPanel()?.closeNested()
+        fun closePanelPage(keepShown: Boolean = false) {
+            clearEmbeddedPage(keepShown)
+            returnFromSubpage = listBack
+            glassPanel()?.closeNested(keepShown)
             if (inPanel()) {
                 detail = listDetail
                 optionRows.clear()
@@ -3326,24 +3328,31 @@ open class MainActivity : Activity() {
         }
         fun selectedInList(row: View, opens: (() -> Unit)?) {
             if (previewing) return
-            if (inPanel() || embeddedView != null || returnFromSubpage != null) {
+            if (inPanel() || embeddedView != null || returnFromSubpage !== listBack) {
                 // Only a row of the list itself, chosen while the page in the panel no longer has the selection.
                 if (row.parent !== listDetail || glassPanel()?.hasFocus() == true || embeddedView?.hasFocus() == true) return
-                closePanelPage()
+                closePanelPage(keepShown = opens != null)
                 previewed = null
-                glassPanel()?.show(row)
+                if (opens == null) glassPanel()?.show(row)
             }
             val panel = glassPanel() ?: return
             previewTask[0]?.let(row::removeCallbacks)
+            previewTask[0] = null
             if (opens == null) {
-                if (panel.nested) { panel.closeNested(); panel.show(row) }
+                // A row with no page of its own: settings opens on the list.
+                if (panel.nested || panel.held) { panel.closeNested(); panel.show(row) }
                 previewed = null
                 return
             }
             if (previewed === row && panel.nested) return
-            // A moment's wait, so scrolling quickly past rows does not draw each one's page.
+            // A moment's wait, so scrolling quickly past rows does not draw each one's page. The panel keeps what it
+            // was showing until then, so the row's name, description and page all appear together.
             val task = Runnable {
-                if (!row.hasFocus() || previewing || inPanel() || embeddedView != null || returnFromSubpage != null) return@Runnable
+                previewTask[0] = null
+                if (!row.hasFocus() || previewing || inPanel() || embeddedView != null || returnFromSubpage !== listBack) {
+                    if (panel.held) panel.closeNested()
+                    return@Runnable
+                }
                 val rows = optionRows.toList()
                 // The panel names the selected row while its page shows.
                 panel.closeNested(); panel.show(row)
@@ -3355,7 +3364,7 @@ open class MainActivity : Activity() {
                     // What it drew stays in the panel; the list keeps the selection and its rows.
                     optionRows.clear(); optionRows.addAll(rows)
                     detail = listDetail
-                    returnFromSubpage = null
+                    returnFromSubpage = listBack
                     embeddedView = null; embeddedFocus = null; embeddedKeys = null
                     previewed = row
                     if (!row.hasFocus()) row.requestFocus()
@@ -3363,7 +3372,8 @@ open class MainActivity : Activity() {
                 }
             }
             previewTask[0] = task
-            row.postDelayed(task, 90L)
+            // An empty panel, as on a tab just opened, has nothing to keep: its page is drawn straight away.
+            if (panel.blank) row.post(task) else row.postDelayed(task, 90L)
         }
         fun showCategory(index: Int, enter: Boolean = false, restoreOption: Int? = null,
             romFoldersOption: Int? = null, subpage: Subpage? = null) {
@@ -3379,7 +3389,9 @@ open class MainActivity : Activity() {
             listDetail.isFocusableInTouchMode = true
             if (focusedOption >= 0 || panel?.hasFocus() == true || embeddedView?.hasFocus() == true) listDetail.requestFocus()
             returnFromSubpage = subpage?.back
-            clearEmbeddedPage()
+            if (!nest) listBack = null
+            // Going back to the list, the page stays in sight until the row it belongs to has drawn it again.
+            clearEmbeddedPage(keepShown = !nest && enter && panel?.nested == true)
             if (!scrapingPage) romLibraryScan?.onUpdate = null
             val previousScroll = if (sameCategory) detailScroll.scrollY else 0
             if (nest && !inPanel()) listScrollY = detailScroll.scrollY
@@ -3396,7 +3408,7 @@ open class MainActivity : Activity() {
             }
             if (nest) detail = panel!!.openRows(subpage!!.title)
             else {
-                panel?.closeNested()
+                panel?.closeNested(keepShown = enter)
                 detail = listDetail
                 detail.removeAllViews()
                 if (!leavingPanel) scrollDetailToTop()
@@ -3469,7 +3481,15 @@ open class MainActivity : Activity() {
                         v.background = buttonSurface(focus); titleView.invalidate()
                         if (focus) selectedInList(v, if (preview) action else null)
                     }
-                    setOnClickListener { action() }
+                    if (preview) GlowDetailPanel.pages[this] = true
+                    setOnClickListener {
+                        // Pressed before its page was drawn: the panel still names the row before it.
+                        previewTask[0]?.let { task ->
+                            removeCallbacks(task); previewTask[0] = null
+                            glassPanel()?.let { it.closeNested(); it.show(this) }
+                        }
+                        action()
+                    }
                 }
                 detail.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 2 else if (topTabs) 4 else 10) })
                 optionRows.add(row)
@@ -3644,6 +3664,7 @@ open class MainActivity : Activity() {
                     val panel = mediaTransferPanel ?: MediaTransferPanel(
                         this, { populated }, { mediaTransferBack?.invoke() }, ::refreshTransferredMedia
                     ) { picker -> startActivityForResult(picker, 151, popupLaunchOptions()) }.also { mediaTransferPanel = it }
+                    panel.restyle()
                     embedPage(panel.view, panel::back, panel.initialFocus)
                 }
             }
@@ -3874,6 +3895,7 @@ open class MainActivity : Activity() {
                     }
                 }
                 returnFromSubpage = { showCategory(index, enter = true, restoreOption = romFoldersOption) }
+                listBack = returnFromSubpage
                 option("Back", "Return to Library.") { returnFromSubpage?.invoke() }
                 first = null
                 detail.addView(status)
@@ -3985,7 +4007,7 @@ open class MainActivity : Activity() {
                     val isHome = HomeRole.isDefault(this)
                     option("Default home app", "Use Retro Cove when you press Home. Android asks you to confirm.",
                         if (isHome) "Retro Cove" else "Not set") { if (!isHome) HomeRole.request(this) else startActivity(Intent(android.provider.Settings.ACTION_HOME_SETTINGS)) }
-                    option("User data folder", UserDataStore.accessError ?: "Move your Retro Cove settings and media to another folder. Now: ${UserDataStore.location(this)}") {
+                    option("User data folder", UserDataStore.accessError ?: "Move your Retro Cove settings and media to another folder. Now: ${UserDataStore.locationLabel(this)}") {
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
                             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                         ), 101, popupLaunchOptions())
@@ -4187,6 +4209,11 @@ open class MainActivity : Activity() {
                     }
                 }
                 "Scraping" -> {
+                    // The first tiles of the Systems page, drawn ahead so it opens with its artwork in place.
+                    OrbitThemes.current().let { theme ->
+                        populated.sortedBy { it.title }.take(9).filter { scrapeTileArt.get(scrapeTileKey(it, theme)) == null }
+                            .forEach { worker.execute { drawScrapeTile(it, theme) } }
+                    }
                     val panel = scraperPanel()
                     val mainScrapingTab = !scrapingPage && subpage == null
                     val startRow = optionRows.size
@@ -4308,9 +4335,12 @@ open class MainActivity : Activity() {
                     detail.addView(heading);optionRows.add(toggle)
                     if(choices.isEmpty())detail.addView(text("Scan your ROM folders first.",16f))
                     else {
-                        val tileArt=mutableMapOf<String,android.graphics.Bitmap?>()
+                        val tileTheme=OrbitThemes.current()
                         val loadingArt=mutableSetOf<String>()
+                        // Beside Ember's list the grid takes just the room the panel has, so nothing of the page is out of sight.
+                        val besideList=inPanel()
                         val grid=ResponsiveGridView(this, 140).apply {
+                            fillsScroll=besideList
                             horizontalSpacing=dp(12);verticalSpacing=dp(12)
                             stretchMode=GridView.STRETCH_COLUMN_WIDTH;isFocusable=true;isFocusableInTouchMode=true
                             defaultFocusHighlightEnabled=false;setDrawSelectorOnTop(true)
@@ -4323,25 +4353,21 @@ open class MainActivity : Activity() {
                                     val spec=choices[position]
                                     return FrameLayout(this@MainActivity).apply {
                                         isFocusable=false
-                                        layoutParams=AbsListView.LayoutParams(-1,dp(124));setPadding(dp(2),dp(2),dp(2),dp(2))
+                                        layoutParams=AbsListView.LayoutParams(-1,dp(if(besideList)100 else 124));setPadding(dp(2),dp(2),dp(2),dp(2))
                                         background=surface(Color.TRANSPARENT,OrbitPalette.outline)
                                         addView(ImageView(this@MainActivity).apply {
                                             scaleType=if(usesThorLayout)ImageView.ScaleType.FIT_XY else ImageView.ScaleType.FIT_CENTER
                                             contentDescription="${spec.title} artwork"
                                             tag="system-art:${spec.id}"
-                                            setImageBitmap(tileArt[spec.id])
+                                            setImageBitmap(scrapeTileArt.get(scrapeTileKey(spec,tileTheme)))
                                         },FrameLayout.LayoutParams(-1,-1))
                                         addView(text(if(spec.id in selected) "✓" else "",18f,Color.rgb(65,200,115)).apply {
                                             gravity=Gravity.CENTER;tag="system-tick:${spec.id}"
                                             setShadowLayer(dp(2).toFloat(),0f,0f,Color.BLACK)
                                         },FrameLayout.LayoutParams(dp(26),dp(26),Gravity.TOP or Gravity.RIGHT))
-                                        if(!tileArt.containsKey(spec.id) && loadingArt.add(spec.id))worker.execute {
-                                            val bitmap=runCatching {
-                                                OrbitConsoleImages.load(this@MainActivity,spec)
-                                                OrbitSystemArtwork.bitmap(spec,OrbitThemes.current())
-                                            }.getOrNull()
+                                        if(scrapeTileArt.get(scrapeTileKey(spec,tileTheme))==null && loadingArt.add(spec.id))worker.execute {
+                                            val bitmap=drawScrapeTile(spec,tileTheme)
                                             runOnUiThread { if(!isDestroyed) {
-                                                tileArt[spec.id]=bitmap
                                                 parent.findViewWithTag<ImageView>("system-art:${spec.id}")?.setImageBitmap(bitmap)
                                             } }
                                         }
@@ -4365,7 +4391,7 @@ open class MainActivity : Activity() {
                             if(!selected.add(id))selected.remove(id)
                             saveSelection()
                         }
-                        detail.addView(grid,LinearLayout.LayoutParams(-1,(resources.displayMetrics.heightPixels-dp(210)).coerceAtLeast(dp(200))))
+                        detail.addView(grid,LinearLayout.LayoutParams(-1,if(besideList)-2 else (resources.displayMetrics.heightPixels-dp(210)).coerceAtLeast(dp(200))))
                         optionRows.add(grid);first=grid
                     }
                 }
@@ -4375,8 +4401,6 @@ open class MainActivity : Activity() {
                 link.section?.let { detail.addView(text(it, 21f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(12), 0, 0) }) }
                 linkOption(link)
             }
-            listDetail.isFocusableInTouchMode = false
-            listDetail.isFocusable = false
             if (leavingPanel) detailScroll.scrollTo(0, listScrollY)
             if (enter) {
                 val preferred = restoreOption ?: focusedOption.takeIf { sameCategory }
@@ -4392,6 +4416,13 @@ open class MainActivity : Activity() {
                     }
                 }
             }
+            // Only once the new rows have focus does the list give up the focus it held while they were built.
+            // Before, Android handed it to the list's first row for a moment, and selecting that row closed a
+            // page that had just opened in Ember's panel.
+            listDetail.isFocusableInTouchMode = false
+            listDetail.isFocusable = false
+            // Nothing is on its way to replace the page left in sight.
+            if (panel?.held == true && previewTask[0] == null) panel.closeNested()
             updatingCategory=false
         }
         names.forEachIndexed { index, name ->
@@ -4556,6 +4587,19 @@ open class MainActivity : Activity() {
             present(root);tabFocus[pageTab]=initial
             if(!warmingTabs)initial.post { if(activeTab==pageTab && startMenu?.isShowing!=true)initial.requestFocus() }
         }
+    }
+    /** The scraper's system tiles, kept so opening, entering and leaving that page does not draw them in again. */
+    private val scrapeTileArt=object:android.util.LruCache<String,android.graphics.Bitmap>(24*1024*1024) {
+        override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.allocationByteCount
+    }
+    private fun scrapeTileKey(spec:SystemSpec,theme:OrbitThemes.Theme)=
+        "${spec.id}/${theme.id}/${theme.surface}/${theme.background}/${theme.accent}/${theme.text}/${theme.muted}"
+    private fun drawScrapeTile(spec:SystemSpec,theme:OrbitThemes.Theme):android.graphics.Bitmap? {
+        val key=scrapeTileKey(spec,theme)
+        return scrapeTileArt.get(key) ?: runCatching {
+            OrbitConsoleImages.load(this,spec)
+            OrbitSystemArtwork.bitmap(spec,theme)
+        }.getOrNull()?.also { scrapeTileArt.put(key,it) }
     }
     private val swapKeyHandler=android.os.Handler(android.os.Looper.getMainLooper())
     private var swapKeyDown:KeyEvent?=null

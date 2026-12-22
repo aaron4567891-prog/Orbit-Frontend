@@ -453,6 +453,12 @@ object UserDataStore {
         if(state==null || accessError!=null)initialize(context)
         return bootstrap(context).getString("uri", null) ?: "Internal app storage"
     }
+    /** [location] as a person would name it: "Internal storage/RetroCove" rather than Android's address for it. */
+    fun locationLabel(context: Context): String = location(context).let { place ->
+        val id = runCatching { Docs.getTreeDocumentId(Uri.parse(place)) }.getOrNull() ?: return place
+        val volume = id.substringBefore(':'); val folder = id.substringAfter(':', "")
+        listOf(if (volume == "primary") "Internal storage" else "SD card", folder).filter { it.isNotBlank() }.joinToString("/")
+    }
     /** Whether [uri] already holds user data (a settings.json), from an earlier install of Retro Cove or Orbit. */
     fun holdsUserData(context: Context, uri: Uri): Boolean =
         runCatching { TreeFolder(context.applicationContext, uri).read("settings.json") != null }.getOrDefault(false)

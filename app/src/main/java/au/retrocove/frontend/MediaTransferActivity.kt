@@ -83,18 +83,24 @@ internal class MediaTransferPanel(
     private var closed = false
     private val active get() = !closed && !activity.isDestroyed && !activity.isFinishing
     private var choosing = false
+    /** Whether it is drawn in the settings' glass panel, which shows through it, rather than as a screen of its own. */
+    private val inPanel get() = OrbitPalette.glass && activity is MainActivity
+    /** Takes the current theme's colours again; it is kept between visits. */
+    fun restyle() { if (!busy && !choosing) render() }
     init {
         source=sources.indexOfFirst { it.first==prefs.getString("source",null) }.coerceAtLeast(0)
         tree=prefs.getString(sources[source].first,null)?.let(Uri::parse)
         render()
     }
-    private fun label(value:String,size:Float=16f)=TextView(activity).apply { text=value;textSize=size;setTextColor(Color.WHITE);setPadding(0,12,0,12) }
+    private fun label(value:String,size:Float=16f)=TextView(activity).apply { text=value;textSize=size;setTextColor(if(OrbitPalette.glass)GlowStyle.ink() else Color.WHITE);setPadding(0,12,0,12) }
     private fun button(key:String,value:String,availableWhileBusy:Boolean=false,action:()->Unit)=Button(activity).apply {
         tag=key;text=value;isAllCaps=false;textSize=17f;setTextColor(android.content.res.ColorStateList(
-            arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(Color.rgb(130,140,155),Color.WHITE)))
+            arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),if(OrbitPalette.glass)intArrayOf(GlowStyle.ink(110),GlowStyle.ink()) else intArrayOf(Color.rgb(130,140,155),Color.WHITE)))
         backgroundTintList=null;defaultFocusHighlightEnabled=false;stateListAnimator=null;elevation=0f
         isFocusableInTouchMode=true
         fun outline(selected:Boolean)=android.graphics.drawable.GradientDrawable().apply {
+            // In Ember it is one of the settings panel's glass rows.
+            if(OrbitPalette.glass) { OrbitPalette.glassRow(this,selected,resources.displayMetrics.density);return@apply }
             setColor(Color.TRANSPARENT);cornerRadius=10*resources.displayMetrics.density
             setStroke((2*resources.displayMetrics.density).toInt(),if(selected)OrbitPalette.highlight else OrbitPalette.outline)
         }
@@ -114,8 +120,9 @@ internal class MediaTransferPanel(
         restoringFocus=true
         controls.clear()
         val density=activity.resources.displayMetrics.density
-        val body=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL;setPadding((24*density).toInt(),(12*density).toInt(),(24*density).toInt(),(20*density).toInt());setBackgroundColor(OrbitPalette.window) }
-        body.addView(label("Media transfer",26f))
+        val body=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL;if(!inPanel)setPadding((24*density).toInt(),(12*density).toInt(),(24*density).toInt(),(20*density).toInt());setBackgroundColor(if(inPanel)Color.TRANSPARENT else OrbitPalette.window) }
+        // Ember's panel already names the page.
+        if(!inPanel)body.addView(label("Media transfer",26f))
         body.addView(button("source","Source: ${sources[source].second}") { chooseSource() })
         body.addView(button("scope","Systems: ${importSystem?.title ?: "All systems"}") { chooseImportSystem() })
         body.addView(button("mode",if(move) "Mode: Move to Retro Cove" else "Mode: Copy to Retro Cove") { move=!move;plan=null;message="Preview again to check this transfer mode.";render() })
@@ -132,7 +139,7 @@ internal class MediaTransferPanel(
         })
         body.addView(label(tree?.let { runCatching { android.provider.DocumentsContract.getTreeDocumentId(it) }.getOrDefault(it.toString()) } ?: "Select the frontend's data folder, media folder or a system's media folder.",14f))
         body.addView(label("Reads ES-DE, NeoStation, LaunchBox, Pegasus, RetroArch, Batocera, RetroPie and Skraper artwork, or any folder sorted by system and artwork type.",14f))
-        body.addView(label("Destination: ${UserDataStore.location(activity)}/media\nGames must already be scanned in Retro Cove. Existing artwork is kept; imported files fill gaps.",14f))
+        body.addView(label("Destination: ${UserDataStore.locationLabel(activity)}/media\nGames must already be scanned in Retro Cove. Existing artwork is kept; imported files fill gaps.",14f))
         status=label(message,16f);body.addView(status)
         val preview=plan
         if(preview!=null) {
@@ -172,7 +179,7 @@ internal class MediaTransferPanel(
         choosing = true
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(OrbitPalette.window)
+            setBackgroundColor(if (inPanel) Color.TRANSPARENT else OrbitPalette.window)
             addView(label(title, 24f))
             description?.let { addView(label(it)) }
         }

@@ -66,7 +66,7 @@ object EmulatorSettings {
                 val start = text.length
                 text.append(info.state)
                 text.setSpan(android.text.style.RelativeSizeSpan(0.76f), start, text.length, 0)
-                text.setSpan(android.text.style.ForegroundColorSpan(DeckStyle.ACCENT), start, text.length, 0)
+                text.setSpan(android.text.style.ForegroundColorSpan(GlowStyle.accentInk()), start, text.length, 0)
             }
         }
         private fun showDetail(index: Int) {
@@ -78,9 +78,19 @@ object EmulatorSettings {
         var onLongPress:((Int)->Unit)?=null
         private var revealAnimation: android.animation.ValueAnimator? = null
 
+        /**
+         * In Ember only the row under the selection is outlined: a list previewed in the glass panel, or one
+         * the selection has left, shows no row as chosen until it has focus again.
+         */
+        private fun lit(index: Int) = index == cursor &&
+            (!OrbitPalette.glass || view.hasFocus() || view.rootView.findFocus() == null)
+        private val repaint = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { _, _ ->
+            if (cursor in buttons.indices) paint(cursor)
+        }
+
         private fun paint(index: Int) {
             val background = buttons[index].background as GradientDrawable
-            if (OrbitPalette.glass) OrbitPalette.glassRow(background, index == cursor, activity.resources.displayMetrics.density)
+            if (OrbitPalette.glass) OrbitPalette.glassRow(background, lit(index), activity.resources.displayMetrics.density)
             else if (OrbitPalette.filledRows) {
                 // The console look fills the chosen row instead of outlining it.
                 background.setColor(if (index == cursor) OrbitPalette.rowFill else OrbitPalette.row)
@@ -96,9 +106,13 @@ object EmulatorSettings {
                 false
             }
             view.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(view: android.view.View) = Unit
+                override fun onViewAttachedToWindow(view: android.view.View) {
+                    view.viewTreeObserver.addOnGlobalFocusChangeListener(repaint)
+                    if (cursor in buttons.indices) paint(cursor)
+                }
                 override fun onViewDetachedFromWindow(view: android.view.View) {
                     revealAnimation?.cancel()
+                    view.viewTreeObserver.removeOnGlobalFocusChangeListener(repaint)
                 }
             })
         }
@@ -346,7 +360,13 @@ object EmulatorSettings {
                         setLayerGravity(1, android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL)
                         setLayerHeight(1, dp(1))
                     }
-                    addView(HorizontalScrollView(activity).apply {
+                    addView(object : HorizontalScrollView(activity) {
+                        // Sized as the bar is measured, before it is first drawn, so the names never change size in view.
+                        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                            fitGlassTabs(android.view.View.MeasureSpec.getSize(widthMeasureSpec) - dp(2 * (30 + 8)))
+                            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                        }
+                    }.apply {
                         isHorizontalScrollBarEnabled = false
                         isFocusable = false
                         isFillViewport = true
@@ -363,6 +383,7 @@ object EmulatorSettings {
                     cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
                 }
             }
+            glassTabsRoom = -1
             sidebarTabs = labels.mapIndexed { index, label ->
                 if (strip != null) return@mapIndexed TextView(activity).apply {
                     text = label; textSize = 14f; setTextColor(GlowStyle.ink())
@@ -391,22 +412,6 @@ object EmulatorSettings {
                 }
             }
             strip?.addView(shoulder("R1"), LinearLayout.LayoutParams(dp(30), dp(19)).apply { marginStart = dp(8) })
-            // Every tab stays on screen, as Winhanced's do: when they are too wide together, their text and spacing shrink to fit.
-            strip?.let { row -> (row.parent as? android.view.View)?.post {
-                val room = (row.parent as android.view.View).width
-                val marks = dp(2 * (30 + 8))
-                row.measure(android.view.View.MeasureSpec.UNSPECIFIED, android.view.View.MeasureSpec.UNSPECIFIED)
-                val wanted = row.measuredWidth - marks
-                // That measure was only to learn the width; the row is laid out again at its real size.
-                row.requestLayout()
-                if (room <= 0 || wanted <= 0 || wanted + marks <= room) return@post
-                val scale = ((room - marks).toFloat() / wanted * 0.98f).coerceIn(0.6f, 1f)
-                sidebarTabs.forEach { tab ->
-                    tab.textSize = 14f * scale
-                    val pad = (dp(11) * scale).toInt()
-                    tab.setPadding(pad, 0, pad, 0)
-                }
-            } }
             sidebarView = column
             dialog.window?.decorView?.viewTreeObserver?.addOnGlobalFocusChangeListener { _, focused ->
                 if (focused == null || focused in sidebarTabs) return@addOnGlobalFocusChangeListener
@@ -416,11 +421,42 @@ object EmulatorSettings {
                 else allowSidebarFocus(false)
             }
             chooseSidebar(selected.coerceIn(labels.indices), hold = true)
+            // Ember's tab bar never keeps focus: the window opens on the page's first row, not on the bar.
+            if (glass) sidebarTabs[sidebarIndex].post { if (sidebarTabs.any { it.hasFocus() }) enterPage() }
             // The drawer slides in from the left edge as the window opens.
             if (slideIn && !glass) androidx.core.view.OneShotPreDrawListener.add(column) {
                 column.translationX = -column.width.toFloat()
                 column.animate().translationX(0f).setDuration(180)
                     .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            }
+        }
+        private var glassTabsRoom = -1
+        /**
+         * Keeps every tab on screen, as Winhanced's do: when they are too wide together for [room], their text and
+         * spacing shrink to fit. Each tab is as wide as its bold name, so choosing one never nudges the others along.
+         */
+        private fun fitGlassTabs(room: Int) {
+            if (room <= 0 || room == glassTabsRoom || sidebarTabs.isEmpty()) return
+            glassTabsRoom = room
+            val metrics = activity.resources.displayMetrics
+            val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            fun widths(scale: Float): List<Int> {
+                paint.textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14f * scale, metrics)
+                return sidebarTabs.map { tab ->
+                    val name = tab.text.toString()
+                    val widest = listOf(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.DEFAULT_BOLD)
+                        .maxOf { paint.typeface = it; paint.measureText(name) }
+                    kotlin.math.ceil(widest + 2 * 11 * metrics.density * scale).toInt() + 1
+                }
+            }
+            val wanted = widths(1f).sum()
+            val scale = if (wanted <= room) 1f else (room.toFloat() / wanted * 0.98f).coerceIn(0.6f, 1f)
+            widths(scale).forEachIndexed { index, width ->
+                val tab = sidebarTabs[index]
+                tab.textSize = 14f * scale
+                // The width already holds the spacing on each side of the centred name.
+                tab.setPadding(0, 0, 0, 0)
+                tab.layoutParams = tab.layoutParams.apply { this.width = width }
             }
         }
         /** Redraws the window in the theme's current colours, after Ember's background or accent changes. */
@@ -486,13 +522,16 @@ object EmulatorSettings {
             sidebarView?.descendantFocusability =
                 if (allow) android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS else android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
         }
+        /** Set while a tab shows its page, which always fills the window rather than opening beside the last tab's. */
+        private var choosingTab = false
         private fun chooseSidebar(index: Int, hold: Boolean) {
             sidebarIndex = index
             holdSidebar = hold
             if (hold) allowSidebarFocus(true)
             if (hold) sidebarTabs[index].requestFocus()
             paintSidebar()
-            sidebarSelect(index)
+            choosingTab = true
+            try { sidebarSelect(index) } finally { choosingTab = false }
             if (hold) sidebarTabs[index].requestFocus()
         }
         /**
@@ -583,6 +622,13 @@ object EmulatorSettings {
                         confirmDown = null
                         // A press that opened this page lets go on it: that release is not a choice.
                         if (!pressedHere) return@setOnKeyListener true
+                        // A on a text box brings up the keyboard, as a tap does: a controller's A does not by itself.
+                        val editor = dialog.currentFocus as? android.widget.EditText
+                        if (editor != null && !event.isCanceled) {
+                            activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                                ?.showSoftInput(editor, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                            return@setOnKeyListener true
+                        }
                     }
                 }
                 sidebarKey(key, event)?.let { return@setOnKeyListener it }
@@ -646,14 +692,16 @@ object EmulatorSettings {
             }
             val from = nestedFrom
             val back = nestedBacks.lastOrNull() ?: {}
-            closeNested()
+            // A row that draws its own page again keeps this one in sight until then.
+            val redraws = from != null && from.isAttachedToWindow && !from.hasFocus() && GlowDetailPanel.pages.containsKey(from)
+            closeNested(keepShown = redraws)
             // Back at the setting it was opened from; if that has gone, the page's own Back finds the way.
-            if (from != null && from.isAttachedToWindow) { from.requestFocus(); detailPanel?.show(from) } else back()
+            if (from != null && from.isAttachedToWindow) { from.requestFocus(); detailPanel?.follow(from) } else back()
         }
 
-        private fun closeNested() {
+        private fun closeNested(keepShown: Boolean = false) {
             if (nestedBacks.isEmpty() && nestedFrom == null) return
-            detailPanel?.closeNested()
+            detailPanel?.closeNested(keepShown)
             goBack = outerBack; keys = outerKeys
             nestedBacks.clear(); nestedFrom = null
             revision++
@@ -671,7 +719,7 @@ object EmulatorSettings {
                 }
                 return
             }
-            if (panel != null && glassTabs && content.tag != GlowDetailPanel.SETTINGS_PAGE && content !== pageContent &&
+            if (!choosingTab && panel != null && glassTabs && content.tag != GlowDetailPanel.SETTINGS_PAGE && content !== pageContent &&
                 (pageContent?.hasFocus() == true || panel.hasFocus())) {
                 nestPage(panel, title, content, back, handle)
                 return
@@ -769,9 +817,11 @@ object EmulatorSettings {
                         }, LinearLayout.LayoutParams(-1, 0, 1f))
                         if (!detailListening) {
                             detailListening = true
-                            dialog.window?.decorView?.viewTreeObserver?.addOnGlobalFocusChangeListener { _, focused -> detailPanel?.show(focused) }
+                            dialog.window?.decorView?.viewTreeObserver?.addOnGlobalFocusChangeListener { _, focused -> detailPanel?.follow(focused) }
                         }
-                        content.post { panel.show(dialog.currentFocus) }
+                        content.post { panel.follow(dialog.currentFocus) }
+                        // A row that opens a page shows itself with it; should it not have, it is at least named.
+                        content.postDelayed({ if (panel.blank) panel.show(dialog.currentFocus) }, 150L)
                     } else row.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
                 }
                 pageContent = content

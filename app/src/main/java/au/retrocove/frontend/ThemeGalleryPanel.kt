@@ -315,7 +315,7 @@ class ThemeGalleryPanel(private val activity:Activity,private val columns:Int=3,
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                if (theme.id == activeTheme) addView(text("✓ Active", 12f, blue))
+                if (theme.id == activeTheme) addView(text("✓ Active", 12f, if (OrbitPalette.glass) GlowStyle.accentInk() else blue))
             })
             focusable(card) { showDetails(theme) };controls.add(card)
             grid.addView(card,GridLayout.LayoutParams(GridLayout.spec(index/galleryColumns),GridLayout.spec(index%galleryColumns,1f)).apply {

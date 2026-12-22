@@ -99,6 +99,30 @@ internal object GlowStyle {
     val light get() = light(runCatching { OrbitThemes.current() }.getOrNull())
     /** Type and marks: white over the dark backdrop, near-black over the light one. */
     fun ink(alpha: Int = 255) = if (light) Color.argb(alpha, 27, 27, 27) else Color.argb(alpha, 255, 255, 255)
+    /**
+     * The accent for small type: the theme's own where it stands out from the glass behind it, otherwise moved towards
+     * the ink until it does. A raspberry accent over violet was all but invisible.
+     */
+    fun accentInk(): Int {
+        val theme = runCatching { OrbitThemes.current() }.getOrNull() ?: return DeckStyle.ACCENT
+        // About the brightest a selected row gets: the backdrop with the accent's bloom, under two sheets of glass.
+        val behind = mix(mix(theme.background, theme.accent, 0.2f), Color.WHITE, if (light) 0f else 0.3f)
+        return readable(theme.accent, behind, 4.5f)
+    }
+    /** [color], moved towards the ink only as far as it takes to stand out from [behind] by [contrast]. */
+    fun readable(color: Int, behind: Int, contrast: Float): Int {
+        val ink = ink()
+        for (step in 0..10) {
+            val shade = mix(color, ink, step / 10f)
+            val a = Color.luminance(shade); val b = Color.luminance(behind)
+            if ((maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f) >= contrast) return shade
+        }
+        return ink
+    }
+    fun mix(from: Int, to: Int, amount: Float) = Color.rgb(
+        (Color.red(from) + (Color.red(to) - Color.red(from)) * amount).toInt(),
+        (Color.green(from) + (Color.green(to) - Color.green(from)) * amount).toInt(),
+        (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * amount).toInt())
     /** A soft shadow that keeps type readable over pictures: dark under white type, a pale glow under dark type. */
     fun halo(alpha: Int) = if (light) Color.argb(alpha, 255, 255, 255) else Color.argb(alpha, 0, 0, 0)
     /** A band that sets part of the screen apart, such as the tab row or the strip of hints: darker, lightly so when light. */
@@ -484,7 +508,24 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
     }
 
     /** Whether a setting's options are open here; the panel then keeps its name rather than following focus. */
-    val nested get() = nestedHost.visibility == VISIBLE
+    val nested get() = nestedHost.visibility == VISIBLE && !held
+
+    /** Set while a page that has been left stays on show until what replaces it is ready, so the panel never empties. */
+    var held = false
+        private set
+
+    /** Whether it has shown nothing yet. */
+    val blank get() = title.text.isEmpty()
+
+    /** Lets go of a page left on show by [closeNested]. */
+    private fun settle() {
+        if (!held) return
+        held = false
+        nestedHost.descendantFocusability = FOCUS_BEFORE_DESCENDANTS
+        nestedHost.visibility = GONE
+        nestedHost.removeAllViews()
+        nestedRows.removeAllViews()
+    }
 
     /** Shows [owner]'s picture, if it has one, keeping the one already shown for it. */
     private fun showMedia(owner: android.view.View?) {
@@ -503,6 +544,7 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
     }
 
     private fun openNested(name: String?) {
+        settle()
         showMedia(null)
         if (name != null) title.text = name
         value.visibility = GONE
@@ -526,8 +568,16 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
         nestedHost.addView(view, android.widget.FrameLayout.LayoutParams(-1, -1))
     }
 
-    /** Closes the options, leaving the panel to explain the focused setting again. */
-    fun closeNested() {
+    /**
+     * Closes the options, leaving the panel to explain the focused setting again. With [keepShown] they stay in sight,
+     * out of reach, until the panel is next given something to show; closing again without it clears them.
+     */
+    fun closeNested(keepShown: Boolean = false) {
+        if (keepShown) {
+            if (nested) { held = true; nestedHost.descendantFocusability = FOCUS_BLOCK_DESCENDANTS }
+            return
+        }
+        settle()
         if (!nested) return
         nestedHost.visibility = GONE
         nestedHost.removeAllViews()
@@ -537,12 +587,22 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
     /** Shows a row described directly, for lists that are not built from settings rows (the emulators). */
     fun showText(name: String, about: String, state: String = "") {
         if (nested) return
+        settle()
         showMedia(null)
         title.text = name
         body.text = about
         body.visibility = if (about.isBlank()) GONE else VISIBLE
         value.text = state
         value.visibility = if (state.isBlank()) GONE else VISIBLE
+    }
+
+    /**
+     * Follows the selection. A row that opens a page is left to show itself together with its page a moment later;
+     * naming it here first made the panel flash empty before the page appeared.
+     */
+    fun follow(focused: android.view.View?) {
+        if (focused != null && pages.containsKey(focused)) return
+        show(focused)
     }
 
     /** Shows the setting that [focused] is, or is inside; anything else leaves the panel as it was. */
@@ -553,6 +613,7 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
             val group = view as? android.view.ViewGroup
             val label = group?.let { g -> (0 until g.childCount).map(g::getChildAt).filterIsInstance<DeckRowLabel>().firstOrNull() }
             if (group != null && label != null) {
+                settle()
                 val parts = label.text.toString().split("  \u00b7  ", limit = 2)
                 title.text = parts[0]
                 showMedia(group)
@@ -561,7 +622,8 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
                 body.text = about
                 body.visibility = if (about.isBlank()) GONE else VISIBLE
                 value.text = parts.getOrNull(1).orEmpty().removePrefix("› ")
-                value.visibility = if (parts.size > 1 && parts[1].isNotBlank()) VISIBLE else GONE
+                // A row with a picture names its choice under it.
+                value.visibility = if (parts.size > 1 && parts[1].isNotBlank() && mediaHost.visibility != VISIBLE) VISIBLE else GONE
                 return
             }
             view = view?.parent as? android.view.View
@@ -571,6 +633,8 @@ internal class GlowDetailPanel(context: android.content.Context) : android.widge
     companion object {
         /** Pictures for particular rows, made when the row is selected. */
         val media = java.util.WeakHashMap<android.view.View, () -> android.view.View>()
+        /** Rows that open a page, which draw it in the panel themselves when they are selected. */
+        val pages = java.util.WeakHashMap<android.view.View, Boolean>()
         /** The panel somewhere under [root], if the page has one. */
         fun find(root: android.view.View): GlowDetailPanel? {
             if (root is GlowDetailPanel) return root

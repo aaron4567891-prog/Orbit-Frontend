@@ -168,8 +168,8 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
         val active=progressRows.values.count { !it.finished }
         slotLabel.text = accountSlots?.let { limit ->
             val limitLabel = if (provider == "ScreenScraper") "$limit account slots" else "$limit game slots"
-            "$active / ${workerSlots ?: limit} running · $limitLabel"
-        } ?: "Concurrency follows the selected provider"
+            if (busy) "$active / ${workerSlots ?: limit} running · $limitLabel" else if (progressRows.isNotEmpty()) "Finished" else limitLabel
+        } ?: if (!busy && progressRows.isNotEmpty()) "Finished" else "Concurrency follows the selected provider"
         if (!gridRefreshPending) {
             gridRefreshPending = true
             grid.postOnAnimation {

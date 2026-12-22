@@ -424,6 +424,19 @@ internal class DeckRowLabel(context: Context) : android.widget.TextView(context)
                 canvas.drawCircle(if (switch) box.right - trackH / 2f else box.left + trackH / 2f, cy, trackH * (if (switch) 0.36f else 0.3f), fill)
                 right = box.left - 16 * density
             }
+            // The one chosen from a list is ticked: it is not a menu to open.
+            value == "Selected" -> {
+                val r = 15 * density
+                val cx = right - r; val a = r * 0.42f
+                fill.color = DeckStyle.ACCENT
+                canvas.drawCircle(cx, cy, r, fill)
+                fill.style = Paint.Style.STROKE; fill.strokeWidth = 2f * density; fill.strokeCap = Paint.Cap.ROUND
+                fill.color = Color.WHITE
+                canvas.drawLine(cx - a, cy + a * 0.05f, cx - a * 0.25f, cy + a * 0.75f, fill)
+                canvas.drawLine(cx - a * 0.25f, cy + a * 0.75f, cx + a, cy - a * 0.65f, fill)
+                fill.style = Paint.Style.FILL; fill.strokeCap = Paint.Cap.BUTT
+                right = cx - r - 16 * density
+            }
             value != null -> {
                 text.textSize = size * 0.88f
                 val pad = 12 * density; val mark = 10 * density
@@ -480,7 +493,7 @@ internal class DeckRowLabel(context: Context) : android.widget.TextView(context)
         canvas.drawText(shownTitle, paddingLeft.toFloat(), top - text.ascent(), text)
         text.textSize = size * 0.76f
         // As in Winhanced, a switched-on or chosen value is in the accent; a row that opens a page names its state plainly.
-        text.color = if (switch == false || opens) GlowStyle.ink(if (opens) 185 else 170) else DeckStyle.ACCENT
+        text.color = if (switch == false || opens) GlowStyle.ink(if (opens) 185 else 170) else GlowStyle.accentInk()
         val shownStatus = android.text.TextUtils.ellipsize(status, text, room, android.text.TextUtils.TruncateAt.END).toString()
         canvas.drawText(shownStatus, paddingLeft.toFloat(), top + titleHeight + gap - text.ascent(), text)
         text.textSize = size

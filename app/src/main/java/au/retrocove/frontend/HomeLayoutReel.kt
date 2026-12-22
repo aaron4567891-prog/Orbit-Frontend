@@ -125,7 +125,7 @@ internal class HomeLayoutReel(context: Context, private val home: GlowHomeView) 
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val w = MeasureSpec.getSize(widthMeasureSpec)
-            setMeasuredDimension(w, (w * 0.36f).toInt())
+            setMeasuredDimension(w, (w * 0.30f).toInt())
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

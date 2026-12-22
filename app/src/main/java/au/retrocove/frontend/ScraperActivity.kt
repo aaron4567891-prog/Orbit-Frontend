@@ -97,7 +97,7 @@ class ScraperActivity : Activity() {
             action("Media types") { types() }
             action("Scrape a game") { systems() }
         }
-        body.addView(label("Downloads are saved under media in your selected user data location:\n${UserDataStore.location(this)}",13f))
+        body.addView(label("Downloads are saved under media in your selected user data location:\n${UserDataStore.locationLabel(this)}",13f))
         action("Back") { finish() }
     }
     private fun credentials() {

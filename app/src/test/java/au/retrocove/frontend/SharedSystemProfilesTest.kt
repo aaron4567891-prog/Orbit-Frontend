@@ -46,6 +46,24 @@ class SharedSystemProfilesTest {
         listOf("Metroid Fusion.gba","Castlevania.ZIP","Mario.7z").forEach { assertTrue(accepted.matches(it)) }
         assertFalse(accepted.matches("Game.nds"))
     }
+    /** WiiDS works out which of its games to start from the disc it is given. */
+    @Test fun wiiDsIsGivenTheDiscForGameCubeAndWii() {
+        SystemCatalog.load(java.io.File("src/main/assets/system-catalog.json").readText())
+        mapOf("gc" to setOf("iso","gcm","rvz","wia","gcz","ciso"),"wii" to setOf("iso","rvz","wbfs","wia","gcz","ciso")).forEach { (system,extensions) ->
+            val profiles=SharedSystemProfiles.parse(java.io.File("src/main/assets/systems/$system.json").readText(),mutableListOf())
+            val player=profiles.single { it.id=="$system.io.github.maddex712.wiids" }
+            assertEquals("WiiDS",player.name)
+            assertEquals("io.github.maddex712.wiids/com.driftdroid.android.FrontendLaunchActivity",componentArgument(system,player.id))
+            assertEquals("android.intent.action.VIEW",player.action)
+            assertEquals("{file.uri}",player.dataTemplate)
+            assertEquals(extensions,player.extensions)
+            val accepted=Regex(player.filenameRegex!!,RegexOption.IGNORE_CASE)
+            assertTrue(accepted.matches("Super Mario Game (USA) (Rev 1).RVZ"))
+            // WiiDS cannot read NKit images.
+            assertFalse(accepted.matches("Super Mario Game.nkit.iso"))
+            assertFalse(accepted.matches("Super Mario Game.zip"))
+        }
+    }
     @Test fun gopher64UsesTheExportedSlintActivityAndViewUri() {
         SystemCatalog.load(java.io.File("src/main/assets/system-catalog.json").readText())
         val profiles=SharedSystemProfiles.parse(java.io.File("src/main/assets/systems/n64.json").readText(),mutableListOf())

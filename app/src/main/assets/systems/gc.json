@@ -165,6 +165,16 @@
       "killPackageProcesses": false,
       "killPackageProcessesWarning": true,
       "extra": ""
+    },
+    {
+      "name": "WiiDS",
+      "uniqueId": "gc.io.github.maddex712.wiids",
+      "description": "Dual-screen versions of selected GameCube and Wii games, for the AYN Thor. Used by itself for the disc versions it plays. Set each game up in WiiDS first.",
+      "acceptedFilenameRegex": "^(?!.*\\.nkit\\.)(.*)\\.(?:iso|gcm|rvz|wia|gcz|ciso)$",
+      "amStartArguments": "-n io.github.maddex712.wiids/com.driftdroid.android.FrontendLaunchActivity\n  -a android.intent.action.VIEW\n  -d {file.uri}",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": true,
+      "extra": ""
     }
   ]
 }

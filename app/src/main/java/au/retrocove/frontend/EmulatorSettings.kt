@@ -1085,8 +1085,10 @@ object EmulatorSettings {
         // Only drawn in Ember's panel: the list it opens from keeps the selection.
         val previewOnly=(window as? MenuWindow)?.previewOnly==true
         val repository=EmulatorProfileRepository(activity)
-        val installed = InstalledEmulators.available(activity, repository.forSystem(system), showHidden)
-            .associateWith { it.installed(activity) }
+        // Every core of a RetroArch build is the same app, so Android is asked about each app once.
+        val apps=HashMap<android.content.ComponentName,Boolean>()
+        val installed = InstalledEmulators.available(activity, repository.choices(system, game), showHidden)
+            .associateWith { profile -> apps.getOrPut(profile.component) { profile.installed(activity) } }
         val profiles = installed.keys.sortedWith(
             compareBy<EmulatorProfile> { "LIBRETRO" in it.stringExtras }.thenBy { !installed.getValue(it) }
         )
@@ -1096,6 +1098,7 @@ object EmulatorSettings {
         // Keep the final emulator row steady when scrolling reaches the end.
         rows.view.overScrollMode = android.view.View.OVER_SCROLL_NEVER
         val offset=if(game==null)0 else 1
+        val automatic=game?.let { repository.automatic(system,it) }
         val entries=EmulatorGroups.group(profiles)
         // A RetroArch build opens to show its cores; the build holding the current choice starts open.
         val expanded=entries.filterIsInstance<EmulatorGroups.Entry.Build>()
@@ -1110,8 +1113,8 @@ object EmulatorSettings {
         }
         fun profileLabel(profile:EmulatorProfile,core:Boolean)=
             "${if(core) "        " else ""}${if(profile.id==selected) "✓  " else ""}${if(core) EmulatorGroups.coreLabel(profile) else shownName(activity, profile)}" +
-            "${if(!installed.getValue(profile)) " · Not installed" else ""}${if(InstalledEmulators.hidden(activity,profile)) " · Hidden" else ""}"
-        fun labels()=(if(game==null)emptyList() else listOf("${if(selected==null) "✓  " else ""}Use system default")) +
+            "${if(!installed.getValue(profile) && !OrbitPalette.glass) " · Not installed" else ""}${if(InstalledEmulators.hidden(activity,profile)) " · Hidden" else ""}"
+        fun labels()=(if(game==null)emptyList() else listOf("${if(selected==null) "✓  " else ""}${if(automatic==null) "Use system default" else "Automatic · ${automatic.name}"}")) +
             listRows().map { row -> when(row) {
                 is EmulatorGroups.Row.Choose -> profileLabel(row.profile,row.core)
                 is EmulatorGroups.Row.Toggle -> {
@@ -1124,7 +1127,7 @@ object EmulatorSettings {
         rows.describe = { index ->
             val row = listRows().getOrNull(index - offset)
             when {
-                index < offset -> Rows.Info(about = "Open ${game?.title ?: "this game"} with the emulator chosen for ${system.title}.")
+                index < offset -> Rows.Info(about = "Open ${game?.title ?: "this game"} with ${automatic?.name ?: "the emulator chosen for ${system.title}"}.")
                 row is EmulatorGroups.Row.Toggle -> Rows.Info(about = "${row.build.label} runs cores. A shows or hides them; choose a core to use it.")
                 row is EmulatorGroups.Row.Choose -> Rows.Info(
                     state = if (!installed.getValue(row.profile)) "Not installed" else if (row.profile.id == selected) "Chosen" else "",

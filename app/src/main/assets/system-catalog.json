@@ -2819,7 +2819,7 @@
         "wia",
         "zip"
       ],
-      "players": 14,
+      "players": 15,
       "unconvertedCommands": 1,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -2859,7 +2859,8 @@
         "gc.org.dolphinemu.primehack",
         "gc.org.shiiion.primehack",
         "gc.com.joeyos.dolphinemu",
-        "gc.com.omnidroid"
+        "gc.com.omnidroid",
+        "gc.io.github.maddex712.wiids"
       ]
     },
     {
@@ -7367,7 +7368,7 @@
         "wia",
         "zip"
       ],
-      "players": 14,
+      "players": 15,
       "unconvertedCommands": 1,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -7406,7 +7407,8 @@
       "additionalPlayerIds": [
         "wii.org.dolphinemu.primehack",
         "wii.com.joeyos.dolphinemu",
-        "wii.com.omnidroid"
+        "wii.com.omnidroid",
+        "wii.io.github.maddex712.wiids"
       ]
     },
     {

@@ -2872,7 +2872,7 @@ open class MainActivity : Activity() {
         // A system can mix formats that only one emulator opens, such as Peanuts Native's .nup files beside
         // NSPs for Eden. Such a file uses an emulator that accepts it, and the system's choice stays as it is.
         val savedProfile=chosenProfile?.takeIf(::accepts)
-        val profile = savedProfile ?: InstalledEmulators.available(this,emulatorRepository.forSystem(spec))
+        val profile = savedProfile ?: InstalledEmulators.available(this,emulatorRepository.choices(spec,null))
             .filter { candidate -> candidate.installed(this) && accepts(candidate) }
             .sortedBy { it.component.packageName.startsWith("com.retroarch") }
             .firstOrNull()
@@ -5637,7 +5637,7 @@ open class MainActivity : Activity() {
      */
     private fun emulatorActions(overlay: () -> QuickMenuOverlay, spec: SystemSpec, game: Game?): List<QuickMenuOverlay.Action> {
         val repository = EmulatorProfileRepository(this)
-        val profiles = InstalledEmulators.available(this, repository.forSystem(spec), false)
+        val profiles = InstalledEmulators.available(this, repository.choices(spec, game), false)
             .sortedWith(compareBy<EmulatorProfile> { "LIBRETRO" in it.stringExtras }.thenBy { !it.installed(this) })
         fun selected() = if (game == null) repository.selected(spec)?.id else repository.gameOverride(spec, game)?.id
         fun save(profile: EmulatorProfile?) {
@@ -5652,10 +5652,12 @@ open class MainActivity : Activity() {
             .filter { build -> build.cores.any { it.id == selected() } }.map { it.key }.toMutableSet()
         fun installedNote(profile: EmulatorProfile) = if (!profile.installed(this)) " · Not installed" else ""
         val leading = if (game == null) 0 else 1
+        val automatic = game?.let { repository.automatic(spec, it) }
+        val byDefault = if (automatic == null) "Use system default" else "Automatic · ${automatic.name}"
         lateinit var page: () -> List<QuickMenuOverlay.Action>
         page = {
             (if (game == null) emptyList()
-            else listOf(QuickMenuOverlay.Action({ "${if (selected() == null) "✓  " else ""}Use system default" }) { save(null) })) +
+            else listOf(QuickMenuOverlay.Action({ "${if (selected() == null) "✓  " else ""}$byDefault" }) { save(null) })) +
                 EmulatorGroups.rows(entries, expanded).mapIndexed { i, row ->
                     when (row) {
                         is EmulatorGroups.Row.Choose -> QuickMenuOverlay.Action({

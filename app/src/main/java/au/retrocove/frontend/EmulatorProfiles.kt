@@ -153,6 +153,14 @@ class EmulatorProfileRepository(private val context: Context) {
     val errors get() = snapshot.second
     val profiles get() = snapshot.first
     fun forSystem(system: SystemSpec) = profiles.filter { system.id in it.systems }
+    /** The emulators to choose from: WiiDS only for a [game] it plays or may play, never for a whole system. */
+    fun choices(system: SystemSpec, game: Game?) = forSystem(system).let { all ->
+        if (all.none(WiiDsGames::isWiiDs) || game != null && WiiDsGames.offers(context, system, game)) all
+        else all.filterNot(WiiDsGames::isWiiDs)
+    }
+    /** WiiDS, when it is installed and plays [game]. */
+    fun automatic(system: SystemSpec, game: Game): EmulatorProfile? =
+        forSystem(system).firstOrNull(WiiDsGames::isWiiDs)?.takeIf { WiiDsGames.plays(context, system, game, it) }
     fun selected(system: SystemSpec): EmulatorProfile? {
         val saved = UserDataStore.string(context, "emulators", system.id)
         return forSystem(system).find { it.id == saved } ?: if (system.id == "psx" && saved == "duckstation")
@@ -167,7 +175,7 @@ class EmulatorProfileRepository(private val context: Context) {
     }
     fun selectedForGame(system: SystemSpec, game: Game):EmulatorProfile? {
         val override=gameOverride(system,game)
-        val chosen=override ?: selected(system)
+        val chosen=override ?: automatic(system,game) ?: selected(system)
         return if(override==null && game.directory && system.id=="ps3" && chosen!=null)
             forSystem(system).firstOrNull { it.component==chosen.component && "ps3folder" in it.extensions } ?: chosen
         else chosen

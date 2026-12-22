@@ -64,6 +64,24 @@ class SharedSystemProfilesTest {
             assertFalse(accepted.matches("Super Mario Game.zip"))
         }
     }
+    @Test fun addedRetroArchCoresStartTheirOwnCore() {
+        SystemCatalog.load(java.io.File("src/main/assets/system-catalog.json").readText())
+        val added=mapOf("clownmdemu" to listOf("genesis","megadrive","megadrivejp","segacd","megacd","megacdjp"),
+            "geargrafx" to listOf("tg16","pcengine","tg-cd","pcenginecd","supergrafx"),"gba_ds" to listOf("gb","gbc","gba"))
+        added.forEach { (core,names) -> names.forEach { system ->
+            val players=SharedSystemProfiles.parse(java.io.File("src/main/assets/systems/$system.json").readText(),mutableListOf(),system)
+                .filter { core in it.id }
+            // GBA DS has no 32-bit core.
+            assertEquals("$system $core",if(core=="gba_ds") 2 else 3,players.size)
+            players.forEach { player ->
+                val app=player.id.substringAfter('.').substringBefore('.')
+                val folder=mapOf("ra64" to "com.retroarch.aarch64","ra32" to "com.retroarch.ra32","ra" to "com.retroarch").getValue(app)
+                assertEquals("/data/data/$folder/cores/${core}_libretro_android.so",player.stringExtras["LIBRETRO"])
+                assertEquals("{file.path}",player.stringExtras["ROM"])
+                assertEquals(core,EmulatorGroups.coreLabel(player))
+            }
+        } }
+    }
     @Test fun gopher64UsesTheExportedSlintActivityAndViewUri() {
         SystemCatalog.load(java.io.File("src/main/assets/system-catalog.json").readText())
         val profiles=SharedSystemProfiles.parse(java.io.File("src/main/assets/systems/n64.json").readText(),mutableListOf())

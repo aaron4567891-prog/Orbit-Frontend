@@ -2660,7 +2660,7 @@
         "smc",
         "zip"
       ],
-      "players": 36,
+      "players": 38,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -2693,7 +2693,9 @@
         "gb.ra32.vbam",
         "gb.ra32.skyemu",
         "gb.ra.vbam",
-        "gb.ra.skyemu"
+        "gb.ra.skyemu",
+        "gb.ra64.gba_ds",
+        "gb.ra.gba_ds"
       ]
     },
     {
@@ -2712,7 +2714,7 @@
         "sgb",
         "zip"
       ],
-      "players": 35,
+      "players": 37,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -2746,7 +2748,9 @@
         "gba.ra32.skyemu",
         "gba.ra.noods",
         "gba.ra.skyemu",
-        "gba.io.github.kyannon.gbads"
+        "gba.io.github.kyannon.gbads",
+        "gba.ra64.gba_ds",
+        "gba.ra.gba_ds"
       ]
     },
     {
@@ -2765,7 +2769,7 @@
         "smc",
         "zip"
       ],
-      "players": 33,
+      "players": 35,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -2795,7 +2799,9 @@
         "gbc.com.omnidroid",
         "gbc.ra64.vbam",
         "gbc.ra32.vbam",
-        "gbc.ra.vbam"
+        "gbc.ra.vbam",
+        "gbc.ra64.gba_ds",
+        "gbc.ra.gba_ds"
       ]
     },
     {
@@ -2886,7 +2892,7 @@
         "sms",
         "zip"
       ],
-      "players": 13,
+      "players": 16,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -2919,7 +2925,10 @@
       "playerSource": "cocoon",
       "sourceFile": "SegaGenesis.json",
       "additionalPlayerIds": [
-        "genesis.com.omnidroid"
+        "genesis.com.omnidroid",
+        "genesis.ra64.clownmdemu",
+        "genesis.ra32.clownmdemu",
+        "genesis.ra.clownmdemu"
       ]
     },
     {
@@ -3486,7 +3495,7 @@
         "sms",
         "zip"
       ],
-      "players": 11,
+      "players": 14,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -3518,7 +3527,10 @@
       "playerSource": "cocoon",
       "sourceFile": "SegaCD.json",
       "additionalPlayerIds": [
-        "segacd.com.omnidroid"
+        "segacd.com.omnidroid",
+        "segacd.ra64.clownmdemu",
+        "segacd.ra32.clownmdemu",
+        "segacd.ra.clownmdemu"
       ]
     },
     {
@@ -3543,7 +3555,7 @@
         "sms",
         "zip"
       ],
-      "players": 11,
+      "players": 14,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -3575,7 +3587,10 @@
       "playerSource": "cocoon",
       "sourceFile": "SegaCD.json",
       "additionalPlayerIds": [
-        "segacd.com.omnidroid"
+        "segacd.com.omnidroid",
+        "segacd.ra64.clownmdemu",
+        "segacd.ra32.clownmdemu",
+        "segacd.ra.clownmdemu"
       ]
     },
     {
@@ -3601,7 +3616,7 @@
         "sms",
         "zip"
       ],
-      "players": 13,
+      "players": 16,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -3634,7 +3649,10 @@
       "playerSource": "cocoon",
       "sourceFile": "SegaGenesis.json",
       "additionalPlayerIds": [
-        "genesis.com.omnidroid"
+        "genesis.com.omnidroid",
+        "genesis.ra64.clownmdemu",
+        "genesis.ra32.clownmdemu",
+        "genesis.ra.clownmdemu"
       ]
     },
     {
@@ -3660,7 +3678,7 @@
         "sms",
         "zip"
       ],
-      "players": 13,
+      "players": 16,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -3693,7 +3711,10 @@
       "playerSource": "cocoon",
       "sourceFile": "SegaGenesis.json",
       "additionalPlayerIds": [
-        "genesis.com.omnidroid"
+        "genesis.com.omnidroid",
+        "genesis.ra64.clownmdemu",
+        "genesis.ra32.clownmdemu",
+        "genesis.ra.clownmdemu"
       ]
     },
     {
@@ -4947,7 +4968,7 @@
         "toc",
         "zip"
       ],
-      "players": 8,
+      "players": 11,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -4974,7 +4995,10 @@
       "playerSource": "cocoon",
       "sourceFile": "TurboGrafx16.json",
       "additionalPlayerIds": [
-        "tg16.com.omnidroid"
+        "tg16.com.omnidroid",
+        "tg16.ra64.geargrafx",
+        "tg16.ra32.geargrafx",
+        "tg16.ra.geargrafx"
       ]
     },
     {
@@ -4993,7 +5017,7 @@
         "toc",
         "zip"
       ],
-      "players": 8,
+      "players": 11,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -5019,7 +5043,10 @@
       "playerSource": "cocoon",
       "sourceFile": "TurboGrafxCD.json",
       "additionalPlayerIds": [
-        "tgcd.com.omnidroid"
+        "tgcd.com.omnidroid",
+        "tgcd.ra64.geargrafx",
+        "tgcd.ra32.geargrafx",
+        "tgcd.ra.geargrafx"
       ]
     },
     {
@@ -6011,7 +6038,7 @@
         "sms",
         "zip"
       ],
-      "players": 11,
+      "players": 14,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -6043,7 +6070,10 @@
       "playerSource": "cocoon",
       "sourceFile": "SegaCD.json",
       "additionalPlayerIds": [
-        "segacd.com.omnidroid"
+        "segacd.com.omnidroid",
+        "segacd.ra64.clownmdemu",
+        "segacd.ra32.clownmdemu",
+        "segacd.ra.clownmdemu"
       ]
     },
     {
@@ -6542,7 +6572,7 @@
         "sgx",
         "zip"
       ],
-      "players": 7,
+      "players": 10,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -6563,7 +6593,12 @@
         "launchStatus": "requires-emulator-setup"
       },
       "playerSource": "cocoon",
-      "sourceFile": "SuperGrafx.json"
+      "sourceFile": "SuperGrafx.json",
+      "additionalPlayerIds": [
+        "supergrafx.ra64.geargrafx",
+        "supergrafx.ra32.geargrafx",
+        "supergrafx.ra.geargrafx"
+      ]
     },
     {
       "id": "supervision",
@@ -6749,7 +6784,7 @@
         "toc",
         "zip"
       ],
-      "players": 8,
+      "players": 11,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -6776,7 +6811,10 @@
       "playerSource": "cocoon",
       "sourceFile": "TurboGrafx16.json",
       "additionalPlayerIds": [
-        "tg16.com.omnidroid"
+        "tg16.com.omnidroid",
+        "tg16.ra64.geargrafx",
+        "tg16.ra32.geargrafx",
+        "tg16.ra.geargrafx"
       ]
     },
     {
@@ -6795,7 +6833,7 @@
         "toc",
         "zip"
       ],
-      "players": 8,
+      "players": 11,
       "unconvertedCommands": 0,
       "metadata": {
         "source": "https://gitlab.com/es-de/emulationstation-de/-/blob/master/resources/systems/android/es_systems.xml",
@@ -6821,7 +6859,10 @@
       "playerSource": "cocoon",
       "sourceFile": "TurboGrafxCD.json",
       "additionalPlayerIds": [
-        "tgcd.com.omnidroid"
+        "tgcd.com.omnidroid",
+        "tgcd.ra64.geargrafx",
+        "tgcd.ra32.geargrafx",
+        "tgcd.ra.geargrafx"
       ]
     },
     {

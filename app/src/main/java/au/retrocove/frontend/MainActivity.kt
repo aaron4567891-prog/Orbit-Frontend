@@ -4002,12 +4002,7 @@ open class MainActivity : Activity() {
                 "System" -> {
                     // The glow look shows the display on its Performance tab.
                     if (!OrbitPalette.glass) displayOption()
-                    val dockEnabled = AppDock.enabled(this)
-                    option("App dock", "Show the app dock on the bottom screen.", if (dockEnabled) "On" else "Off") {
-                        runCatching { UserDataStore.put(this, "settings", "appDockEnabled", if (dockEnabled) 0 else 1) }
-                            .onSuccess { DualScreenCoordinator.refreshBottomControls(); redrawSection() }
-                            .onFailure(::showDataError)
-                    }
+                    // The app dock's switch is with the bottom screen's own settings.
                     val isHome = HomeRole.isDefault(this)
                     option("Default home app", "Use Retro Cove when you press Home. Android asks you to confirm.",
                         if (isHome) "Retro Cove" else "Not set") { if (!isHome) HomeRole.request(this) else startActivity(Intent(android.provider.Settings.ACTION_HOME_SETTINGS)) }

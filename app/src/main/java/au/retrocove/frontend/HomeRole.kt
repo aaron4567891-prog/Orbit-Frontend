@@ -34,6 +34,15 @@ internal object HomeRole {
             ?.activityInfo?.packageName == context.packageName
     }
 
+    /**
+     * How Retro Cove opens its main screen. As the Home app it goes through Home, so the one Home copy comes forward:
+     * naming the screen directly would start a second copy in a window of its own.
+     */
+    fun mainIntent(context: Context): Intent =
+        if (homeOpensOrbit(context)) Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        else Intent(context, MainActivity::class.java)
+
     /** Shows Android's "set as home app" dialog, or the Home settings page where that is not available. */
     fun request(activity: Activity) {
         val roles = activity.getSystemService(RoleManager::class.java)

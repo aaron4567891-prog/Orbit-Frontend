@@ -19,9 +19,11 @@
         <activity android:name=".MediaTransferActivity" android:enableOnBackInvokedCallback="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" android:exported="false"/>
         <activity android:name=".AppsActivity" android:exported="false"/>
         <activity android:name=".LibrarySettingsActivity" android:exported="false"/>
-        <activity android:name=".CompanionActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" android:exported="false" android:launchMode="singleTask" android:taskAffinity="au.retrocove.frontend.companion"/>
-        <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" android:exported="true" android:launchMode="singleTask">
+        <activity android:name=".CompanionActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" android:exported="false" android:launchMode="singleTask" android:taskAffinity="au.retrocove.frontend.companion" android:excludeFromRecents="true"/>
+        <activity android:name=".LaunchActivity" android:theme="@android:style/Theme.NoDisplay" android:exported="true" android:noHistory="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+        <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" android:exported="true" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.HOME"/>

@@ -14,8 +14,6 @@ import androidx.core.view.OneShotPreDrawListener
 import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executors
 
-/** Marks Retro Cove bringing itself back (not the player opening it), so the opening does not play again. */
-internal const val QUIET_RETURN = "quietReturn"
 
 open class MainActivity : Activity() {
     var showingCompanion=false
@@ -54,7 +52,7 @@ open class MainActivity : Activity() {
         // Settings, the Theatre and PS Remote Play show no game, so no game's video plays behind them. Nor does one
         // before startup is done: while the logo shows, setup is open, or the first scan runs behind the logo.
         if(settingsOpen || openShelf!=null) null
-        else if(!ready || welcomeSetup?.isShowing==true || waitingForSetupScan) null
+        else if(!ready || welcomeSetup?.isShowing==true || waitingForSetupScan || opening!=null) null
         else if(shownGlowHome!=null) shownGlowHome?.focusedGame
         else if(ready && !showingCompanion && activeTab==0 && library && !scanning &&
             !EmulatorSettings.menuVisible(this) && activeSplitTileMenu()?.shortcutSelected!=true)
@@ -1537,8 +1535,6 @@ open class MainActivity : Activity() {
     }
 
     private val introLength = 1300L
-    /** Retro Cove went out of sight and has not come back yet. */
-    private var stoppedSinceResume = false
     /** The full opening over the screen, while it shows (see [playOpening]). */
     private var opening: CoveOpening? = null
 
@@ -1552,18 +1548,25 @@ open class MainActivity : Activity() {
         opening?.let { decor.removeView(it) }
         val shown = CoveOpening(this)
         opening = shown
+        // Game videos wait on both screens until the opening goes, so Home shows its fan art first and the video
+        // follows after its usual delay rather than starting unseen behind the opening.
+        GameVideoGate.hold(OPENING_VIDEO_HOLD_MS)
         decor.addView(shown, ViewGroup.LayoutParams(-1, -1))
         shown.play { if (endWhenDone) endOpening(shown) }
         StartupChime.play(this)
     }
 
-    private fun endOpening(shown: CoveOpening) { shown.leave { if (opening === shown) opening = null } }
-
-    /** Retro Cove opened again from out of sight: the full opening plays, then fades to the screen left as it was. */
-    private fun replayIntro() {
-        if (!ready || showingCompanion || welcomeSetup?.isShowing == true || waitingForSetupScan) return
-        playOpening(endWhenDone = true)
+    private fun endOpening(shown: CoveOpening) {
+        // Home shows as the opening fades: only now does the second screen show its game's fan art, and the video
+        // follows after its usual delay, counted from here.
+        GameVideoGate.release()
+        if (opening === shown) opening = null
+        DualScreenCoordinator.refreshMedia()
+        shown.leave()
     }
+    /** At most this long, in case the library is slow to read; the opening normally lets videos go sooner. */
+    private val OPENING_VIDEO_HOLD_MS = 60_000L
+
     /** How long the welcome takes to rise in after the opening, so the library is built behind it once it has. */
     private val WELCOME_ARRIVAL = 2600L
     private val LOGO_SCREEN = "logoScreen"
@@ -1692,11 +1695,6 @@ open class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        // Opened again from the app icon or the Home button while out of sight: the opening plays again. Retro Cove's own
-        // returns (focus moving between the screens, ending a game from the controller) are marked and do not.
-        if (stoppedSinceResume && intent.action == Intent.ACTION_MAIN && !intent.getBooleanExtra(QUIET_RETURN, false) &&
-            (intent.hasCategory(Intent.CATEGORY_LAUNCHER) || intent.hasCategory(Intent.CATEGORY_HOME))) replayIntro()
-        intent.removeExtra(QUIET_RETURN)
         if (!ready && intent.getIntExtra("navigationTab", 0) != 0) {
             musicDuringStartup = false
             updateSystemsMusic()
@@ -1730,7 +1728,6 @@ open class MainActivity : Activity() {
     private var resumedNow = false
     override fun onResume() {
         super.onResume()
-        stoppedSinceResume = false
         resumedNow = true
         welcomeSetup?.resumed()
         if (!showingCompanion) prepareShelves()
@@ -1776,7 +1773,6 @@ open class MainActivity : Activity() {
         super.onPause()
     }
     override fun onStop() {
-        stoppedSinceResume = true
         musicVisible = false
         updateSystemsMusic()
         companionPanel?.stop()

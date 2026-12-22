@@ -191,7 +191,7 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
         handler.post {
             val host = mainHost.get()?.takeIf { it in hosts && !it.isFinishing && !it.isDestroyed } ?: return@post
             runCatching {
-                host.startActivity(Intent(host.intent).putExtra(QUIET_RETURN,true).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                host.startActivity(Intent(host.intent).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION),
                     android.app.ActivityOptions.makeCustomAnimation(host,0,0).setLaunchDisplayId(host.windowManager.defaultDisplay.displayId).toBundle())
                 host.overridePendingTransition(0,0)
             }
@@ -204,7 +204,7 @@ object DualScreenCoordinator : DisplayManager.DisplayListener {
                 it.displayId!=caller.windowManager.defaultDisplay.displayId && it.state!=Display.STATE_OFF
             }?.displayId ?: Display.DEFAULT_DISPLAY
         runCatching {
-            caller.startActivity(Intent(caller,host?.javaClass ?: MainActivity::class.java).putExtra("navigationTab",tab).putExtra("companionRole",false)
+            caller.startActivity((if(host==null || host.javaClass==MainActivity::class.java) HomeRole.mainIntent(caller) else Intent(caller,host.javaClass)).putExtra("navigationTab",tab).putExtra("companionRole",false)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 DualScreenManager(caller).options(display))
         }.onFailure {

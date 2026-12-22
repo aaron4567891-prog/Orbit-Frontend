@@ -911,7 +911,10 @@ open class MainActivity : Activity() {
         importedScene?.showGame(games.getOrNull(gameCursor))
         DualScreenCoordinator.refreshMedia()
     }
-    private fun page(report: RomScanResult) = LibraryPage(report.games.map { Game(it.title, android.net.Uri.parse(it.uri), it.fileName,it.directory) }, report.errors)
+    /** [spec]'s games as the library shows them, with the names the player gave them in Retro Cove. */
+    private fun page(spec: SystemSpec, report: RomScanResult) = GameNames.apply(spec, report).let { named ->
+        LibraryPage(named.games.map { Game(it.title, android.net.Uri.parse(it.uri), it.fileName,it.directory) }, named.errors)
+    }
     private fun openBrowseSystem(spec: SystemSpec) {
         if (SystemTiles.isTile(spec)) { openSystemTile(spec); return }
         if (spec == retroAchievementsSystem) {
@@ -1389,7 +1392,7 @@ open class MainActivity : Activity() {
                 val available = repository.populatedSystems(startupReports)
                 val requested = systems[(state?.getInt("system") ?: 0).coerceIn(systems.indices)]
                 val first = requested.takeIf { it in available } ?: available.firstOrNull() ?: requested
-                val loaded = available.associate { spec -> spec.id to page(startupReports[spec] ?: repository.cached(spec) ?: RomScanResult(emptyList(), emptyList())) }
+                val loaded = available.associate { spec -> spec.id to page(spec, startupReports[spec] ?: repository.cached(spec) ?: RomScanResult(emptyList(), emptyList())) }
                 runCatching { InstalledApps.load(applicationContext) }
                 runCatching { OrbitThemes.refresh(this) }
                 // Restore only the tiny local logo cache before the first list frame, even with scanning off.
@@ -1494,7 +1497,7 @@ open class MainActivity : Activity() {
         android.util.Log.i("OrbitStartup","Emulator profiles ready in ${android.os.SystemClock.elapsedRealtime()-began} ms")
     }
     private fun publishScannedSystem(spec:SystemSpec,report:RomScanResult) {
-        val scannedPage = page(report)
+        val scannedPage = page(spec, report)
         val previous = pages[spec.id]
         if (showingCompanion || previous == scannedPage) return
         pages = pages + (spec.id to scannedPage)
@@ -1598,7 +1601,7 @@ open class MainActivity : Activity() {
             val reports = mutableMapOf<SystemSpec, RomScanResult>()
             runCatching { StartupScanner.scan(repository, { skipStartup.get() || isDestroyed }, { spec, report -> reports[spec] = report }) { _, _, _ -> } }
             val available = runCatching { repository.populatedSystems(reports) }.getOrDefault(emptyList())
-            val loaded = available.associate { spec -> spec.id to page(reports[spec] ?: repository.cached(spec) ?: RomScanResult(emptyList(), emptyList())) }
+            val loaded = available.associate { spec -> spec.id to page(spec, reports[spec] ?: repository.cached(spec) ?: RomScanResult(emptyList(), emptyList())) }
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 populated = available; pages = loaded
@@ -2620,12 +2623,12 @@ open class MainActivity : Activity() {
             val available = runCatching { repository.populatedSystems() }.getOrDefault(populated)
             val next = if (spec in available || available.isEmpty()) spec else available.first()
             val displayResult = if (next == spec) result else runCatching { repository.cached(next) ?: RomScanResult(emptyList(), emptyList()) }
-            val loaded = available.associate { entry -> entry.id to page((if (entry == spec) result.getOrNull() else null) ?: repository.cached(entry) ?: RomScanResult(emptyList(), emptyList())) }
+            val loaded = available.associate { entry -> entry.id to page(entry, (if (entry == spec) result.getOrNull() else null) ?: repository.cached(entry) ?: RomScanResult(emptyList(), emptyList())) }
             runOnUiThread {
                 if (ticket == generation && !isDestroyed) {
                     populated = available; selected = systems.indexOf(next)
                     pages = loaded
-                    scanning = false; games = displayResult.getOrNull()?.games.orEmpty().map { Game(it.title, android.net.Uri.parse(it.uri), it.fileName) }
+                    scanning = false; games = displayResult.getOrNull()?.let { page(next, it).games }.orEmpty()
                     error = displayResult.exceptionOrNull()?.let { "Could not scan ROM folders: ${it.message}" } ?: displayResult.getOrNull()?.errors?.takeIf { it.isNotEmpty() }?.let { "${games.size} games · ${it.size} folder errors. Open ROM folders & scanner for details." }; render()
                     DualScreenCoordinator.libraryReady()
                 }
@@ -5457,8 +5460,12 @@ open class MainActivity : Activity() {
             QuickMenuOverlay.Action({ if (GameShortcuts.isFavourite(gameSystem, game)) "Remove from favourites" else "Add to favourites" }) {
                 runCatching { GameShortcuts.setFavourite(this, gameSystem, game, !GameShortcuts.isFavourite(gameSystem, game)) }
                     .onSuccess { refreshShortcutTiles() }.onFailure(::showDataError)
-            }
+            },
+            QuickMenuOverlay.Action({ "Rename" }, closes = true) { renameGame(gameSystem, game) }
         )
+        if (GameNames.custom(gameSystem, game) != null) {
+            actions += QuickMenuOverlay.Action({ "Restore original name" }, closes = true) { applyGameName(gameSystem, game, "") }
+        }
 
         if (ImportedThemes.active(this) == null && EsDeTheme.enabled(this)) {
             actions += QuickMenuOverlay.Action({ "Game list · ${if (UserDataStore.int(this, "colorfulListLogos", 0) == 1) "Logos" else "Text"}" }) {
@@ -5484,6 +5491,33 @@ open class MainActivity : Activity() {
         }
         systemQuickMenu = overlay
         overlay.open()
+    }
+
+    /** Asks for a new name for [game], shown only in Retro Cove: its file keeps its own name. */
+    private fun renameGame(spec: SystemSpec, game: Game) {
+        val original = runCatching { repository.cached(spec) }.getOrNull()?.games
+            ?.firstOrNull { it.uri == game.uri.toString() }?.title
+        val hint = original?.takeIf { it != game.title }?.let { "Name (originally $it; leave blank to restore it)" } ?: "Name"
+        editFields("Rename game", listOf(InputField(hint, game.title))) { values -> applyGameName(spec, game, values.single()) }
+    }
+
+    /** Saves [game]'s name ([name] blank: back to its file's) and shows it everywhere, keeping the game selected. */
+    private fun applyGameName(spec: SystemSpec, game: Game, name: String) {
+        runCatching { GameNames.set(this, spec, game, name) }.onFailure { showDataError(it); return }
+        val report = runCatching { repository.cached(spec) }.getOrNull() ?: return
+        val renamed = page(spec, report)
+        pages = pages + (spec.id to renamed)
+        // Home's row and the shortcut lists show the name too.
+        tabViews.remove(0)?.let { screenHost?.removeView(it) };tabFocus.remove(0)
+        if (spec == system) {
+            games = renamed.games
+            gameCursor = games.indexOfFirst { it.uri == game.uri }.coerceAtLeast(0)
+            tabViews.remove(6)?.let { screenHost?.removeView(it) };tabFocus.remove(6)
+        }
+        if (ready && activeTab == 0) {
+            render()
+            if (library && spec == system) moveGameCursor(gameCursor)
+        }
     }
 
     /**

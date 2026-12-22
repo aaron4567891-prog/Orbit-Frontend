@@ -46,7 +46,7 @@ class GameArtworkPanel(private val context: Activity, private val coverOnly: Boo
     companion object {
         /** Stills tried, in order, under a video background while the video starts. */
         private val POSTER_FOLDERS = listOf("fanart", "screenshots")
-        private val backgroundCache = object : LruCache<String, Map<String, Bitmap>>(32 * 1024 * 1024) {
+        private val backgroundCache = object : LruCache<String, Map<String, Bitmap>>(96 * 1024 * 1024) {
             override fun sizeOf(key: String, value: Map<String, Bitmap>) =
                 maxOf(4096, value.values.sumOf { it.allocationByteCount })
         }
@@ -58,7 +58,7 @@ class GameArtworkPanel(private val context: Activity, private val coverOnly: Boo
             backgroundCache.evictAll()
         }
         // Reopening a system reuses its decoded art, including known missing-art results.
-        private val cache = object : LruCache<String, Artwork>(16 * 1024 * 1024) {
+        private val cache = object : LruCache<String, Artwork>(48 * 1024 * 1024) {
             override fun sizeOf(key:String,value:Artwork)=maxOf(65536,
                 (listOfNotNull(value.marquee,value.cover,value.screenshot,value.secondaryArt,value.fanart)+value.media.values).distinct().sumOf { it.allocationByteCount })
         }

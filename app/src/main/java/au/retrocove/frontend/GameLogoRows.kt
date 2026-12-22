@@ -32,8 +32,12 @@ class GameLogoRows(private val context:Context) {
      */
     // The heap limit, read without the context: rows are made while their activity is still being built.
     private val memoryMb=(Runtime.getRuntime().maxMemory()/(1024*1024)).toInt()
-    private val rowCache=artworkCache((memoryMb/2).coerceIn(24,192))
-    private val backgroundCache=artworkCache((memoryMb/12).coerceIn(12,40))
+    // Pictures live outside the heap, so a device with plenty of memory can hold several systems' covers at once.
+    private val roomy=runCatching {
+        android.system.Os.sysconf(android.system.OsConstants._SC_PHYS_PAGES)*android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
+    }.getOrDefault(0L)>=11L*1024*1024*1024
+    private val rowCache=artworkCache(if(roomy)320 else (memoryMb/2).coerceIn(24,192))
+    private val backgroundCache=artworkCache(if(roomy)96 else (memoryMb/12).coerceIn(12,40))
     private fun artworkCache(megabytes:Int)=object:LruCache<ArtworkKey,Artwork>(megabytes*1024*1024) {
         override fun sizeOf(key:ArtworkKey,value:Artwork)=value.bitmap.allocationByteCount
     }
@@ -58,17 +62,31 @@ class GameLogoRows(private val context:Context) {
         rowCache.evictAll()
         backgroundCache.evictAll()
         // Artwork has changed (a scrape, a transfer, a picture chosen): the saved copies go with the decoded ones.
-        saver.execute { savedDir.deleteRecursively() }
+        saver.execute { ArtworkCopies.root(context).deleteRecursively() }
         missing.clear()
         waiting.clear()
         requests.clear()
+    }
+    private var changesSeen=ArtworkCopies.since(0).first
+    /** Drops the decoded artwork of the games whose pictures have changed, and nothing else. */
+    fun forgetChanged() {
+        val (count,groups)=ArtworkCopies.since(changesSeen)
+        changesSeen=count
+        cancelPreload()
+        generation++
+        forget(groups)
+        for(key in waiting.keys.filter { it.group in groups }) {
+            val pending=waiting.remove(key) ?: continue
+            worker.remove(pending.task)
+            pending.listeners.keys.forEach(requests::remove)
+        }
     }
     /** Drops [groups]' decoded artwork, for pictures newly saved for those games; every other game's stays. */
     fun forget(groups: Set<String>) {
         for (cache in listOf(rowCache, backgroundCache)) cache.snapshot().keys.filter { it.group in groups }.forEach(cache::remove)
         missing.removeAll { it.group in groups }
     }
-    fun destroy() { cancelPreload();generation++;pendingTasks.clear();rowCache.evictAll();backgroundCache.evictAll();worker.shutdownNow();saver.shutdown() }
+    fun destroy() { preparing?.interrupt();preparing=null;cancelPreload();generation++;pendingTasks.clear();rowCache.evictAll();backgroundCache.evictAll();worker.shutdownNow();saver.shutdown() }
     /** When Android is short of memory while Orbit waits behind a game, gives most of the decoded artwork back. */
     fun trim(level:Int) {
         if(level<android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE)return
@@ -192,6 +210,33 @@ class GameLogoRows(private val context:Context) {
         request(key, owner) { done(it?.bitmap) }
     }
 
+    /** Whether Retro Cove is in front; copies are only prepared then, never while a game runs. */
+    @Volatile var active=true
+    private var preparing:Thread?=null
+    /**
+     * Makes the saved copy of every picture in [groups] that has none yet, one at a time behind everything else, so a
+     * system opened for the first time shows its artwork as fast as one seen before.
+     */
+    fun prepare(groups:List<String>) {
+        preparing?.interrupt()
+        preparing=kotlin.concurrent.thread(name="artwork-prepare",isDaemon=true,priority=Thread.MIN_PRIORITY) {
+            runCatching {
+                val location=UserDataStore.location(context)
+                for((media,fallback) in listOf("cover" to "3dbox","marquee" to null,"fanart" to "screenshot")) for(group in groups) {
+                    val key=ArtworkKey(location,group,media,fallback,false)
+                    val saved=savedCopy(key)
+                    if(saved.isFile || java.io.File(saved.path+".none").isFile)continue
+                    while(!active || pendingTasks.isNotEmpty() || worker.activeCount>0)Thread.sleep(400)
+                    if(runCatching { load(key) }.getOrElse { if(it is InterruptedException)throw it else continue }==null)
+                        saver.execute { runCatching { saved.parentFile?.mkdirs();java.io.File(saved.path+".none").createNewFile() } }
+                    // The copy is written before the next picture is read, so they never pile up in memory.
+                    saver.submit {}.get()
+                    Thread.sleep(20)
+                }
+            }
+        }
+    }
+
     private val warming = ArrayList<Any>()
     /**
      * Loads [games]' pictures meanwhile, behind anything already asked for, so a page about to be opened (the
@@ -310,16 +355,16 @@ class GameLogoRows(private val context:Context) {
      * Every picture once decoded is also kept small in Orbit's own storage, so after Orbit restarts the covers and
      * fan art come from there: a fraction of the size, and without reading the full images from the media folder.
      */
-    private val savedDir by lazy { java.io.File(context.cacheDir,"artwork-saved") }
     private val saver = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it,"artwork-saver").apply { isDaemon=true; priority=Thread.MIN_PRIORITY } }
     private var savedTrimmed=false
     private fun savedCopy(key:ArtworkKey):java.io.File {
-        val digest=java.security.MessageDigest.getInstance("SHA-1")
-            .digest("${key.location}|${key.group}|${key.mediaType}|${key.fallbackMediaType}|${key.detectDisc}".toByteArray())
-        return java.io.File(savedDir,digest.joinToString("") { "%02x".format(it) })
+        return java.io.File(ArtworkCopies.folder(context,key.location,key.group),
+            ArtworkCopies.hash("${key.mediaType}|${key.fallbackMediaType}|${key.detectDisc}"))
     }
     private fun fromSaved(key:ArtworkKey):Artwork? {
         val saved=savedCopy(key).takeIf { it.isFile } ?: return null
+        // Some of the game's artwork is hidden: which picture shows is worked out afresh.
+        if(GameCustomArtwork.removed(key.group,OrbitThemeArtwork.artworkScreen(context)).isNotEmpty())return null
         val meta=runCatching { java.io.File(saved.path+".m").readText().lines() }.getOrNull()?.takeIf { it.size>=3 } ?: return null
         val bitmap=runCatching { BitmapFactory.decodeFile(saved.path) }.getOrNull() ?: return null
         saver.execute { checkSaved(key,saved,meta[0],meta[1].toIntOrNull()) }
@@ -328,7 +373,7 @@ class GameLogoRows(private val context:Context) {
     private val checked=HashSet<String>()
     /** Drops a saved copy whose picture is no longer the game's: the record it came from has changed or gone. */
     private fun checkSaved(key:ArtworkKey,saved:java.io.File,path:String,stamp:Int?) {
-        if(!checked.add(saved.name))return
+        if(!checked.add(saved.path))return
         runCatching {
             val current=UserDataStore.readScrapedRecords(context,key.group).any { bytes ->
                 bytes.contentHashCode()==stamp && runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()?.let { record ->
@@ -341,24 +386,32 @@ class GameLogoRows(private val context:Context) {
     }
     private fun keepCopy(file:java.io.File,bitmap:Bitmap,meta:String) = saver.execute {
         runCatching {
-            if(!savedTrimmed) { savedTrimmed=true; trimSaved() }
-            savedDir.mkdirs()
-            val part=java.io.File(savedDir,file.name+".part")
+            if(!savedTrimmed) { savedTrimmed=true; ArtworkCopies.trim(context) }
+            file.parentFile?.mkdirs()
+            val part=java.io.File(file.path+".part")
             part.outputStream().buffered().use {
                 // Covers with see-through edges (3D boxes, discs) keep them; the rest are stored as JPEG.
-                if(bitmap.hasAlpha())bitmap.compress(Bitmap.CompressFormat.PNG,100,it)
+                if(seeThrough(bitmap)) {
+                    if(android.os.Build.VERSION.SDK_INT>=30)bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY,92,it)
+                    else bitmap.compress(Bitmap.CompressFormat.PNG,100,it)
+                }
                 else bitmap.compress(Bitmap.CompressFormat.JPEG,92,it)
             }
             if(!part.renameTo(file))part.delete()
             else java.io.File(file.path+".m").writeText(meta)
+            // A new copy is checked against the game's record again when it is next used.
+            checked.remove(file.path)
         }
     }
-    /** Keeps the saved copies under about 300 MB, the oldest going first. */
-    private fun trimSaved() {
-        java.io.File(context.cacheDir,"artwork").deleteRecursively()
-        val files=savedDir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: return
-        var total=files.sumOf { it.length() }
-        for(file in files) { if(total<=300L*1024*1024 && file.name.endsWith(".part").not())continue; total-=file.length(); file.delete() }
+    /** Whether any of it is see-through: most PNG covers only say they could be, and store far smaller without. */
+    private fun seeThrough(bitmap:Bitmap):Boolean {
+        if(!bitmap.hasAlpha())return false
+        val line=IntArray(bitmap.width)
+        for(y in 0 until bitmap.height) {
+            bitmap.getPixels(line,0,bitmap.width,0,y,bitmap.width,1)
+            if(line.any { it ushr 24 != 255 })return true
+        }
+        return false
     }
 
     private fun decode(key:ArtworkKey,path:String,physicalMedia:Boolean,maxSize:Int,stamp:Int):Artwork? {

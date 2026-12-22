@@ -167,6 +167,7 @@ object UserDataStore {
         val base = if (MediaLayout.isRecordGroup(group)) "media-index" else "media"
         try {
             requireNotNull(resolveMediaFolder(listOf(base) + parts, create = true)).write(name, bytes)
+            ArtworkCopies.changed(context, group)
         } catch (error: Exception) {
             mediaDirectories.evictAll()
             throw error
@@ -179,6 +180,7 @@ object UserDataStore {
         initialize(context)
         check(accessError == null) { accessError!! }
         require(MediaLayout.isRecordGroup(group) && group.split('/').all(MediaLayout::validPart))
+        ArtworkCopies.changed(context, group)
         val system = group.substringBefore('/')
         val game = group.substringAfter('/')
         val records = listOf("media-index", "media").mapNotNull { base ->
@@ -276,6 +278,12 @@ object UserDataStore {
         initialize(context)
         val folder = root?.directory("sounds", false) ?: return null
         return listOf("ogg", "mp3", "wav", "m4a", "flac").firstNotNullOfOrNull { folder.fileUri("$systemId.$it") }
+    }
+
+    /** The games of [system] that have artwork saved, as artwork groups. */
+    internal fun recordedGroups(context: Context, system: String): Set<String> {
+        val folder = synchronized(this) { initialize(context); resolveMediaFolder(listOf("media-index", system)) } ?: return emptySet()
+        return folder.entries().filter { it.second }.mapTo(HashSet()) { "$system/${it.first}" }
     }
 
     internal fun readScrapedRecords(context:Context,group:String):Sequence<ByteArray> = sequence {

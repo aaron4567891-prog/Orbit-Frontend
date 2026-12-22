@@ -60,6 +60,7 @@ internal object GameCustomArtwork {
     }
 
     fun setRemoved(context: Context, group: String, screen: String, roles: Collection<String>, remove: Boolean) {
+        ArtworkCopies.changed(context, group)
         val shared = roles.filter { it in sharedRoles }
         val local = roles.filterNot { it in sharedRoles }
         fun changed(previous: Set<String>, targets: List<String>) =

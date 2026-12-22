@@ -820,7 +820,7 @@ open class MainActivity : Activity() {
     ) { scrapedMediaChanged() }.also { scraperSettingsPanel=it }
     /** Drops the artwork already read, so newly scraped pictures show. */
     private fun scrapedMediaChanged() {
-        GameArtworkPanel.clearMediaCache();EsDeScene.clearMediaCache();gameLogos.clear();preloadKey=null
+        GameArtworkPanel.clearMediaCache();EsDeScene.clearMediaCache();gameLogos.forgetChanged();preloadKey=null;artPreparedFor=null
         discardPreparedArtwork()
         DualScreenCoordinator.refreshMedia(true)
     }
@@ -1820,6 +1820,7 @@ open class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumedNow = true
+        gameLogos.active = true
         welcomeSetup?.resumed()
         if (!showingCompanion) prepareShelves()
         FrontendNavigationBar.apply(this)
@@ -1861,6 +1862,7 @@ open class MainActivity : Activity() {
     }
     override fun onPause() {
         resumedNow = false
+        gameLogos.active = false
         pendingSplitSystemOpen=null;cancelSwapKey();artworkPanel?.pause();importedScene?.pause()
         if(!showingCompanion)DualScreenCoordinator.finishCompanionVideo()
         // The snow stops while a game is played, and picks up again on the way back.
@@ -3113,19 +3115,20 @@ open class MainActivity : Activity() {
         if(ready && library)artworkPanel?.show(system,games.getOrNull(gameCursor))
         DualScreenCoordinator.refreshMedia()
     }
-    internal fun refreshGameArtwork() = refreshTransferredMedia()
+    internal fun refreshGameArtwork() = refreshTransferredMedia(everything = false)
 
     private fun onGameScraped() {
-        if (!isDestroyed && !isFinishing && !showingCompanion) refreshTransferredMedia()
+        if (!isDestroyed && !isFinishing && !showingCompanion) refreshTransferredMedia(everything = false)
         else {
             GameArtworkPanel.clearMediaCache()
             EsDeScene.clearMediaCache()
             DualScreenCoordinator.refreshMedia(true)
         }
     }
-    private fun refreshTransferredMedia() {
+    /** [everything]: any game's artwork may have changed (a transfer), rather than only those saved since. */
+    private fun refreshTransferredMedia(everything: Boolean = true) {
         discardPreparedArtwork()
-        GameArtworkPanel.clearMediaCache(); EsDeScene.clearMediaCache(); gameLogos.clear(); preloadKey = null
+        GameArtworkPanel.clearMediaCache(); EsDeScene.clearMediaCache(); if (everything) gameLogos.clear() else gameLogos.forgetChanged(); preloadKey = null; artPreparedFor = null
         artworkPanel?.show(system, games.getOrNull(gameCursor), true)
         importedScene?.showGame(games.getOrNull(gameCursor), true)
         refreshGameTiles()
@@ -3774,7 +3777,7 @@ open class MainActivity : Activity() {
                 option("Media transfer", "Copy or move media from NeoStation, your personal NeoStation build or ES-DE into Retro Cove.", preview = true) {
                     mediaTransferBack = returnToParent(transferRow, subpage)
                     val panel = mediaTransferPanel ?: MediaTransferPanel(
-                        this, { populated }, { mediaTransferBack?.invoke() }, ::refreshTransferredMedia
+                        this, { populated }, { mediaTransferBack?.invoke() }, { refreshTransferredMedia() }
                     ) { picker -> startActivityForResult(picker, 151, popupLaunchOptions()) }.also { mediaTransferPanel = it }
                     panel.restyle()
                     embedPage(panel.view, panel::back, panel.initialFocus)
@@ -5401,6 +5404,33 @@ open class MainActivity : Activity() {
         lists.firstOrNull { it.id == FAVOURITES_LIST }?.games.orEmpty() to lists.filter { it.id != FAVOURITES_LIST }.flatMap { it.games }.distinct()
     }
 
+    private var artPreparedFor: Any? = null
+    /**
+     * With Home in view: puts the first covers of the favourites, collections and every system in memory, so their
+     * pages open with them in place, then makes the saved copies of any artwork that has none yet.
+     */
+    private fun prepareGameArt() {
+        val library = pages
+        if (artPreparedFor === library) return
+        artPreparedFor = library
+        val lists = gameLists().map { it.games } + tabSystems.map { spec -> pages[spec.id]?.games.orEmpty().map { spec to it } }
+        val context = applicationContext
+        kotlin.concurrent.thread(name = "artwork-list", isDaemon = true) {
+            runCatching {
+                val recorded = lists.flatten().map { it.first.id }.distinct().flatMapTo(HashSet()) { UserDataStore.recordedGroups(context, it) }
+                val grouped = lists.map { list -> list.map { it to GameCustomArtwork.group(it.first, it.second) } }
+                val first = grouped.flatMap { list -> list.take(NEIGHBOUR_COVERS).filter { it.second in recorded }.map { it.first } }.distinct()
+                val all = grouped.flatten().map { it.second }.filter { it in recorded }.distinct()
+                runOnUiThread {
+                    if (isDestroyed || pages !== library) return@runOnUiThread
+                    // A page already open is loading its own, and its neighbours'.
+                    if (!this.library) gameLogos.warm(first, "cover", "3dbox")
+                    gameLogos.prepare(all)
+                }
+            }.onFailure { android.util.Log.w("RetroCoveArt", "Could not list the artwork", it) }
+        }
+    }
+
     /** The Home view: recently played games, then every system, with the selected one large above. */
     private fun renderHome(theme: OrbitThemes.Theme) {
         val recent = homeRecent()
@@ -5451,6 +5481,7 @@ open class MainActivity : Activity() {
         }
         present(root); tabFocus[0] = view
         view.post { if (activeTab == 0 && !library) view.requestFocus() }
+        view.postDelayed({ if (!isDestroyed) prepareGameArt() }, 1500L)
     }
 
     /** Ends a play session when Orbit is back in front, and shows the new time played. */

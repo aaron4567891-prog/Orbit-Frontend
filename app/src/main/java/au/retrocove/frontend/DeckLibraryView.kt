@@ -711,7 +711,7 @@ internal class DeckLibraryView(
         text.typeface = Typeface.DEFAULT
         text.textSize = h * 0.02f
         text.color = Color.argb(200, 255, 255, 255)
-        canvas.drawText(ellipsize(game.fileName, w * 0.5f), left, h * 0.698f, text)
+        canvas.drawText(ellipsize(RecompGames.fileLine(game).second, w * 0.5f), left, h * 0.698f, text)
         text.clearShadowLayer()
         // The glass bar: Play, then the game's stats.
         rect.set(w * 0.082f, h * 0.732f, w * 0.918f, h * 0.854f)
@@ -879,7 +879,7 @@ internal class DeckLibraryView(
         rect.set(w * 0.028f, panelTop, w - w * 0.028f, minOf(h * (1f - DeckStyle.FOOTER) - h * 0.02f, panelTop + h * 0.2f))
         paint.color = Color.argb(70, 120, 134, 150)
         canvas.drawRect(rect, paint)
-        val rows = listOf("SYSTEM" to system.title, "FILE" to game.fileName)
+        val rows = listOf("SYSTEM" to system.title, RecompGames.fileLine(game))
         var y = panelTop + h * 0.05f
         for ((name, value) in rows) {
             text.typeface = Typeface.DEFAULT_BOLD

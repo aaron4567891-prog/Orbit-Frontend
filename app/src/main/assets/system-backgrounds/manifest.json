@@ -1223,6 +1223,15 @@
     "gameId": 2514,
     "layout": "whole hero banner; Orbit adds a blurred fill and the system name"
   },
+  "recomps": {
+    "provider": "Retro Cove",
+    "source": "app/src/main/assets/system-backgrounds/recomps.webp",
+    "url": null,
+    "author": "Retro Cove",
+    "heroId": null,
+    "gameId": null,
+    "layout": "1920x620 banner, emblem left, handheld right"
+  },
   "samcoupe": {
     "provider": "Iconic",
     "source": "https://github.com/Siddy212/iconic-es-de/tree/0a549ffbe5a392bd818ee4c11a7175b2372591e4",

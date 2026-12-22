@@ -10,7 +10,9 @@ class SystemCatalogTest {
     @Test fun catalogueCoversEveryEsDeAndroidEntryAndProfilesParse() {
         val catalogue = JSONObject(File(assets, "system-catalog.json").readText()).getJSONArray("systems")
         SystemCatalog.load(File(assets, "system-catalog.json").readText())
-        assertEquals(195, systems.size)
+        // ES-DE's 195 systems, and Recomps, which come from the installed apps.
+        assertEquals(196, systems.size)
+        assertTrue(systems.any { it.id == RecompGames.SYSTEM_ID })
         val allIds = mutableSetOf<String>()
         var profiles = 0
         for (index in 0 until catalogue.length()) {

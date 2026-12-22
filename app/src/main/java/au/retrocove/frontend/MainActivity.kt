@@ -797,11 +797,13 @@ open class MainActivity : Activity() {
     }
     private fun scraperPanel():ScraperSettingsPanel = scraperSettingsPanel ?: ScraperSettingsPanel(
         this, ::selectedScrapingSystems, { spec -> pages[spec.id]?.games.orEmpty() }
-    ) {
+    ) { scrapedMediaChanged() }.also { scraperSettingsPanel=it }
+    /** Drops the artwork already read, so newly scraped pictures show. */
+    private fun scrapedMediaChanged() {
         GameArtworkPanel.clearMediaCache();EsDeScene.clearMediaCache();gameLogos.clear();preloadKey=null
         discardPreparedArtwork()
         DualScreenCoordinator.refreshMedia(true)
-    }.also { scraperSettingsPanel=it }
+    }
     private var scrapingSidebar:View?=null
     private var scrapingDetails:View?=null
     private var scrapingCategory = 1
@@ -818,6 +820,8 @@ open class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val retroAchievementsWorker = Executors.newSingleThreadExecutor()
     private val libraryRefreshWorker=Executors.newSingleThreadExecutor()
+    /** Looks up artwork for new recomps, apart from [worker] so library scans don't wait on the network. */
+    private val recompArtworkWorker = Executors.newSingleThreadExecutor()
     private lateinit var repository: LibraryRepository
     private lateinit var root: LinearLayout
     private var ready = false
@@ -1745,6 +1749,8 @@ open class MainActivity : Activity() {
         updateSystemsMusic()
         HolidaySnow.update(this, resumed = true)
         refreshLibraryDock()
+        watchRecomps()
+        refreshRecomps()
         if(ready && activeTab==1)appsPanel?.resume()
         if(ready && library && activeTab==0) {
             artworkPanel?.show(system,games.getOrNull(gameCursor),true)
@@ -1783,7 +1789,46 @@ open class MainActivity : Activity() {
         super.onStop()
     }
     override fun onTrimMemory(level: Int) { super.onTrimMemory(level); gameLogos.trim(level) }
-    override fun onDestroy() { welcomeSetup?.dismiss();welcomeSetup=null;HolidaySnow.remove(this);systemArtworkSelection.clear();remoteSettingsDialog?.dismiss();systemsMusic.destroy();mediaTransferPanel?.destroy();scraperSettingsPanel?.destroy();themeBackdrop?.destroy();gamePreloader?.destroy();importedSystems?.destroy();importedScene?.destroy();gameLogos.destroy();companionPanel?.destroy();if(showingCompanion)DualScreenCoordinator.panelDestroyed(this);colorfulSystems?.destroy(); artworkPanel?.destroy(); discardPreparedArtwork(); appsPanel?.destroy(); skipStartup.set(true); generation++; libraryRefreshWorker.shutdownNow();worker.shutdownNow();retroAchievementsWorker.shutdownNow(); super.onDestroy() }
+    /** Tells Retro Cove when an app is installed or removed, so a recomp joins or leaves the library at once. */
+    private val packageChanges = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { refreshRecomps() }
+    }
+    private var watchingPackages = false
+    private fun watchRecomps() {
+        if (watchingPackages) return
+        val filter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        watchingPackages = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(packageChanges, filter, Context.RECEIVER_NOT_EXPORTED)
+            else registerReceiver(packageChanges, filter)
+        }.isSuccess
+    }
+    /** Reads the installed recomps again and updates the Recomps tab: one installed joins it, one removed leaves it. */
+    private fun refreshRecomps() {
+        if (!ready || showingCompanion) return
+        val spec = systems.firstOrNull(RecompGames::isRecomp) ?: return
+        val context = applicationContext
+        runCatching { worker.execute {
+            val report = runCatching { RecompGames.scan(context, fresh = true) }.getOrNull() ?: return@execute
+            runOnUiThread { if (!isDestroyed && ready && !showingCompanion) publishScannedSystem(spec, report) }
+            val games = page(spec, report).games
+            runCatching { recompArtworkWorker.execute {
+                val saved = RecompGames.fetchMissingArtwork(context, spec, games)
+                if (saved.isNotEmpty()) runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    GameArtworkPanel.clearMediaCache();EsDeScene.clearMediaCache();gameLogos.forget(saved)
+                    discardPreparedArtwork()
+                    DualScreenCoordinator.refreshMedia(true)
+                    // Home or the Recomps list redrawn, so the new covers replace the app icons in view.
+                    if (ready && !showingCompanion && activeTab == 0 && (!library || spec == system)) render()
+                }
+            } }
+        } }
+    }
+    override fun onDestroy() { if (watchingPackages) runCatching { unregisterReceiver(packageChanges) }; watchingPackages = false
+        welcomeSetup?.dismiss();welcomeSetup=null;HolidaySnow.remove(this);systemArtworkSelection.clear();remoteSettingsDialog?.dismiss();systemsMusic.destroy();mediaTransferPanel?.destroy();scraperSettingsPanel?.destroy();themeBackdrop?.destroy();gamePreloader?.destroy();importedSystems?.destroy();importedScene?.destroy();gameLogos.destroy();companionPanel?.destroy();if(showingCompanion)DualScreenCoordinator.panelDestroyed(this);colorfulSystems?.destroy(); artworkPanel?.destroy(); discardPreparedArtwork(); appsPanel?.destroy(); skipStartup.set(true); generation++; libraryRefreshWorker.shutdownNow();recompArtworkWorker.shutdownNow();worker.shutdownNow();retroAchievementsWorker.shutdownNow(); super.onDestroy() }
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     /** Gives text drawn in one of the old colours the new one in its place (keyed by colour, alpha kept). */
     private fun recolourText(view: View, colours: Map<Int, Int>) {
@@ -2731,6 +2776,7 @@ open class MainActivity : Activity() {
         scan()
     }
     private fun chooseEmulator(game: Game, screenOverride:String?=null, spec:SystemSpec=system) {
+        if (RecompGames.isGame(game)) { playRecomp(game, screenOverride, spec); return }
         val emulatorRepository=EmulatorProfileRepository(this)
         fun accepts(candidate: EmulatorProfile) = candidate.filenameRegex?.let { Regex(it,RegexOption.IGNORE_CASE).matches(game.fileName) }
             ?: (game.fileName.substringAfterLast('.').lowercase() in candidate.extensions)
@@ -2771,6 +2817,16 @@ open class MainActivity : Activity() {
             runCatching { EmulatorLaunchManager(this).launch(game, GameLaunchDisplay.display(this,spec,game,screenOverride), ComponentName(info.packageName, info.name)) }
                 .onFailure { AlertDialog.Builder(this).setTitle("Unable to launch").setMessage(it.message ?: "Emulator launch failed").setPositiveButton("OK", null).show() }
         }.show()
+    }
+    /** Play on a recomp opens the game's own app, with no emulator between. */
+    private fun playRecomp(game: Game, screenOverride: String?, spec: SystemSpec) {
+        runCatching {
+            EmulatorLaunchManager(this).launchApp(game, GameLaunchDisplay.display(this, spec, game, screenOverride),
+                RecompGames.launchIntent(this, game))
+            runCatching { GameStats.startSession(this, spec, game) }
+            homeCursor = 0
+            runCatching { GameShortcuts.recordPlayed(this, spec, game) }.onSuccess { refreshShortcutTiles() }
+        }.onFailure { AlertDialog.Builder(this).setTitle("Unable to open ${game.title}").setMessage(it.message).setPositiveButton("OK", null).show() }
     }
     private fun selectEmulator(onSelected: (() -> Unit)? = null) {
         val menu=EmulatorSettings.MenuWindow(this)

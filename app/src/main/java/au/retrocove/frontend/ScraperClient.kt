@@ -144,7 +144,13 @@ class ScraperClient(private val context: Context, val provider: String) {
                 }
             }
         }
-        val byTitle = search(game.title, system, game.isPlaylist).firstOrNull()
+        // A recomp is looked up as the game it rebuilds, on that game's console, then on any console: a port of a
+        // game ScreenScraper files elsewhere (or under another of its consoles) is still found.
+        // Recomps are each one known game, so the first of several same-named entries will do.
+        val lookup = RecompGames.scrapeSystem(system, game)
+        val recomp = RecompGames.isGame(game)
+        val byTitle = search(game.title, lookup, game.isPlaylist, recomp).firstOrNull()
+            ?: if (lookup != system && lookup != null) search(game.title, null, game.isPlaylist, recomp).firstOrNull() else null
         if (byTitle != null || provider != "ScreenScraper" || game.isPlaylist || game.directory) return byTitle
         val platform = ScreenScraperMatch.platform(system) ?: return null
         val rom = smallRomChecksum(game) ?: return null

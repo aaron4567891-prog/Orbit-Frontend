@@ -21,3 +21,5 @@ Logos and trademarks belong to their respective owners.
 Orbit's Epic Games entry uses a plain white name wordmark. Its Adobe Flash entry
 adds the name beside the original Flash icon. Those labels are rendered using
 Segoe UI; no font files are bundled.
+
+Retro Cove's Recomps entry (`recomps.png`) is an original logo drawn for Retro Cove, not part of the ES-DE collection. Its name is set in Segoe UI Black; no font files are bundled.

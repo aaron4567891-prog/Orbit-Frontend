@@ -63,6 +63,11 @@ class GameLogoRows(private val context:Context) {
         waiting.clear()
         requests.clear()
     }
+    /** Drops [groups]' decoded artwork, for pictures newly saved for those games; every other game's stays. */
+    fun forget(groups: Set<String>) {
+        for (cache in listOf(rowCache, backgroundCache)) cache.snapshot().keys.filter { it.group in groups }.forEach(cache::remove)
+        missing.removeAll { it.group in groups }
+    }
     fun destroy() { cancelPreload();generation++;pendingTasks.clear();rowCache.evictAll();backgroundCache.evictAll();worker.shutdownNow();saver.shutdown() }
     /** When Android is short of memory while Orbit waits behind a game, gives most of the decoded artwork back. */
     fun trim(level:Int) {
@@ -284,6 +289,9 @@ class GameLogoRows(private val context:Context) {
             files.filterTo(alternatives) { it.first in remaining }
         }
         return remaining.firstNotNullOfOrNull { find(it,alternatives) }
+            // A recomp with no cover found shows its app's icon instead.
+            ?: if (key.mediaType in setOf("cover", "3dbox") && key.group.startsWith(RecompGames.SYSTEM_ID + "/"))
+                RecompGames.icon(context, key.group, 512)?.let { artwork(it, false) } else null
     }
 
     /** Media shown across the screen, decoded larger than wheel and tile artwork. */

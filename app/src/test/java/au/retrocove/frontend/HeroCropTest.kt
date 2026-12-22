@@ -22,13 +22,14 @@ class HeroCropTest {
         assertEquals(0f, OrbitThemeArtwork.cropStart(0.54f, 0.955f, 1f), 0f)
     }
 
-    @Test fun everySteamGridDbHeroHasAFocusSpanThatFitsTheImage() {
+    @Test fun everyBannerHasAFocusSpanThatFitsTheImage() {
         val folder = listOf(java.io.File("src/main/assets/system-backgrounds"), java.io.File("app/src/main/assets/system-backgrounds")).first { it.isDirectory }
         val manifest = org.json.JSONObject(java.io.File(folder, "manifest.json").readText())
         val focus = org.json.JSONObject(java.io.File(folder, "focus.json").readText())
-        val steamGridDb = manifest.keys().asSequence().filter { manifest.getJSONObject(it).getString("provider") == "SteamGridDB" }.toSet()
-        assertEquals(steamGridDb, focus.keys().asSequence().toSet())
-        for (id in steamGridDb) {
+        // Banners, not 16:9 pictures: SteamGridDB heroes and Retro Cove's own.
+        val banners = manifest.keys().asSequence().filter { manifest.getJSONObject(it).getString("provider") in setOf("SteamGridDB", "Retro Cove") }.toSet()
+        assertEquals(banners, focus.keys().asSequence().toSet())
+        for (id in banners) {
             val array = focus.getJSONArray(id)
             assertTrue(id, SystemDefaultBackgrounds.validFocus(FloatArray(array.length()) { array.getDouble(it).toFloat() }))
         }

@@ -43,6 +43,8 @@ object SystemCatalog {
                 previous?.subtitle ?: "${item.getInt("players")} ANDROID LAUNCH PROFILES",
                 (0 until ext.length()).map { ext.getString(it) }.toSet() + when(id) { "steam" -> setOf("steamappid");"psvita" -> setOf("dpt");"ps3" -> setOf("iso","ps3folder");else -> emptySet() })
         }
+            // Recomps come from the installed apps, not ES-DE's catalogue.
+            .let { list -> if (list.any { it.id == RecompGames.SYSTEM_ID }) list else list + RecompGames.system }
         require(catalogue.map { it.id }.distinct().size == catalogue.size) { "Duplicate system IDs" }
         val order = initialSystems.map { it.id }
         entries = catalogue.sortedWith(compareBy<SystemSpec> { order.indexOf(it.id).let { position -> if (position < 0) Int.MAX_VALUE else position } }.thenBy { it.title })
@@ -102,6 +104,7 @@ class LibraryRepository(private val context: Context) {
     private val listHiddenExtensions = mapOf("switch" to setOf("nro"))
 
     fun scanReport(system: SystemSpec, cancelled: () -> Boolean = { false }, progress: (Int) -> Unit = {}): RomScanResult {
+        if (RecompGames.isRecomp(system)) return RecompGames.scan(context)
         val paths = folders(system)
         val sourceErrors = mutableListOf<String>()
         val sources = paths.mapNotNull { uri -> runCatching { DocumentRomSource(context, uri) }.onFailure { sourceErrors.add("$uri: ${it.message}") }.getOrNull() }
@@ -121,9 +124,9 @@ class LibraryRepository(private val context: Context) {
         return result
     }
     fun populatedSystems(reports: Map<SystemSpec, RomScanResult> = emptyMap()): List<SystemSpec> = systems.filter {
-        folders(it).isNotEmpty() && (reports[it] ?: cached(it))?.games?.isNotEmpty() == true
+        (RecompGames.isRecomp(it) || folders(it).isNotEmpty()) && (reports[it] ?: cached(it))?.games?.isNotEmpty() == true
     }
-    fun cached(system: SystemSpec): RomScanResult? = runCatching {
+    fun cached(system: SystemSpec): RomScanResult? = if (RecompGames.isRecomp(system)) RecompGames.scan(context) else runCatching {
         val currentPaths=folders(system)
         val key=cacheKey(system,currentPaths)
         reports[key]?.let { return it }
@@ -188,6 +191,11 @@ class EmulatorLaunchManager(private val activity: Activity) {
             .setComponent(component).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         intent.clipData = android.content.ClipData.newRawUri("ROM", game.uri)
         start(game, displayId, intent)
+    }
+    /** Opens a game that is an app of its own (a recomp), with no ROM to hand over. */
+    fun launchApp(game: Game, displayId: Int, intent: Intent) {
+        check(activity.getSystemService(android.app.ActivityManager::class.java).isActivityStartAllowedOnDisplay(activity, displayId, intent)) { "Android does not allow this game on the selected display." }
+        open(game, displayId, intent)
     }
     private fun start(game: Game, displayId: Int, intent: Intent) {
         RomAccessManager.prepare(activity, game, intent)

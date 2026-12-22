@@ -233,22 +233,6 @@ class ScraperSettingsPanel(private val activity:Activity,private val selectedSys
             child?.requestRectangleOnScreen(android.graphics.Rect(0,0,child.width,child.height),true)
         }
     }
-    fun loadPacks(loaded: (Result<List<org.json.JSONObject>>) -> Unit) {
-        if (busy) {
-            loaded(Result.failure(IllegalStateException("Wait for the current scraper task to finish.")))
-            return
-        }
-        busy=true;cancelled.set(false);status.text="Loading NeoAssets packs…";refreshLabels()
-        worker.execute {
-            val result=runCatching { ScraperClient(activity,"NeoAssets").packs() }
-            activity.runOnUiThread {
-                if(closed)return@runOnUiThread
-                busy=false;refreshLabels()
-                status.text = result.fold({ "" }, { it.message.orEmpty() })
-                loaded(result)
-            }
-        }
-    }
     fun downloadPack(folder:String) {
         if (busy) return
         busy=true;cancelled.set(false);status.text="Downloading artwork pack…";resetProgress()

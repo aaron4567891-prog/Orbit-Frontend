@@ -795,6 +795,22 @@ open class MainActivity : Activity() {
         tabViews.remove(4)?.let { screenHost?.removeView(it) };tabFocus.remove(4)
         navigateTab(4)
     }
+    /** NeoAssets' catalog of packs, kept once read so its page opens at once. */
+    private var neoAssetsPacks: List<org.json.JSONObject>? = null
+    private val neoAssetsWaiting = mutableListOf<(Result<List<org.json.JSONObject>>) -> Unit>()
+    private fun loadNeoAssetsPacks(loaded: (Result<List<org.json.JSONObject>>) -> Unit) {
+        neoAssetsWaiting += loaded
+        if (neoAssetsWaiting.size > 1) return
+        kotlin.concurrent.thread(name = "neoassets-packs") {
+            val result = runCatching { ScraperClient(applicationContext, "NeoAssets").packs() }
+            runOnUiThread {
+                val waiting = neoAssetsWaiting.toList()
+                neoAssetsWaiting.clear()
+                result.onSuccess { if (it.isNotEmpty()) neoAssetsPacks = it }
+                if (!isDestroyed) waiting.forEach { it(result) }
+            }
+        }
+    }
     private fun scraperPanel():ScraperSettingsPanel = scraperSettingsPanel ?: ScraperSettingsPanel(
         this, ::selectedScrapingSystems, { spec -> pages[spec.id]?.games.orEmpty() }
     ) { scrapedMediaChanged() }.also { scraperSettingsPanel=it }
@@ -3641,25 +3657,49 @@ open class MainActivity : Activity() {
                     typeface = Typeface.DEFAULT_BOLD
                     setPadding(0, dp(if (optionRows.isEmpty()) 4 else 14), 0, dp(2))
                 })
-            /** NeoAssets' downloadable system artwork packs. Ember lists them under Integrations, with the scraper. */
+            /**
+             * NeoAssets' downloadable system artwork packs. Ember lists them under Integrations, with the scraper, and
+             * shows them in its panel as soon as the row is selected.
+             */
             fun neoAssetsOption() {
+                val title = "NeoAssets artwork packs"
                 val packsRow = optionRows.size
-                option("NeoAssets artwork packs","Browse downloadable system artwork packs.") {
+                var row: View? = null
+                var show = {}
+                show = {
                     val parent = returnToParent(packsRow, subpage)
-                    val scraper = scraperPanel()
-                    showChoices("NeoAssets artwork packs", parent, emptyList(), "Loading packs…")
-                    scraper.loadPacks { result ->
-                        if (isCurrent(parent)) {
-                            result.onSuccess { packs ->
-                                val gallery = NeoAssetsPackGallery(this, packs, parent) { folder ->
-                                    showCategory(index, enter = true, subpage = Subpage("Scraping", parent))
-                                    scraper.downloadPack(folder)
+                    fun gallery(packs: List<org.json.JSONObject>) {
+                        val gallery = NeoAssetsPackGallery(this, packs, parent) { folder ->
+                            // Ember's Start scraping row, first in the list, shows the download's progress beside it.
+                            if (OrbitPalette.glass && subpage == null) showCategory(index, enter = true, restoreOption = 0)
+                            else showCategory(index, enter = true, subpage = Subpage("Scraping", parent))
+                            scraperPanel().downloadPack(folder)
+                        }
+                        embedPage(gallery.view, gallery::back, gallery.initialFocus, gallery::handle, title)
+                    }
+                    val ready = neoAssetsPacks
+                    if (ready != null) gallery(ready)
+                    else {
+                        // It holds the selection: with nothing to select here, Android gave it to another row of the
+                        // list, which closed this page and opened that row's instead.
+                        val loading = text("Loading packs…", 15f).apply {
+                            isFocusable = true; isFocusableInTouchMode = true; defaultFocusHighlightEnabled = false
+                        }
+                        embedPage(loading, parent, loading, title = title)
+                        loadNeoAssetsPacks { result ->
+                            val shown = row
+                            if (loading.isAttachedToWindow) result.onSuccess { packs ->
+                                if (embeddedView != null && embeddedView === loading.parent) gallery(packs)
+                                else if (shown != null && previewed === shown && shown.hasFocus()) {
+                                    // Still only previewed: drawn again, now with the packs.
+                                    previewed = null
+                                    selectedInList(shown, show)
                                 }
-                                embedPage(gallery.view, gallery::back, gallery.initialFocus, gallery::handle, "NeoAssets artwork packs")
-                            }.onFailure { showChoices("NeoAssets artwork packs", parent, emptyList(), it.message.orEmpty()) }
+                            }.onFailure { loading.text = "Could not load the packs. ${it.message.orEmpty()}".trim() }
                         }
                     }
                 }
+                row = option(title, "Browse downloadable system artwork packs.", preview = OrbitPalette.glass) { show() }
             }
             /** Where media comes from. What each screen shows is set on that screen's own settings. */
             fun mediaLibraryOptions() {
@@ -3893,18 +3933,23 @@ open class MainActivity : Activity() {
                 }
             } else if (subpage?.screenMediaTypes == true) {
                 screenMediaOptions(GameMediaSettingsPanel.options(this, mediaScreen, ::refreshGameMediaOptions).drop(1))
-            } else if (romFoldersOption != null) {
+            } else if (romFoldersOption != null || (nest && subpage?.title == "ROM folders & scanner")) {
+                // Ember opens it in its panel, beside the list; the other looks give it the page.
+                fun openRomFolders(focused: Int? = null) {
+                    if (nest) showCategory(index, enter = true, restoreOption = focused, subpage = subpage)
+                    else showCategory(index, enter = true, romFoldersOption = romFoldersOption)
+                }
                 val scanner = libraryScanner()
                 val status = text(scanner.status, 14f, muted)
                 fun showRomFolders() {
-                    if (activeTab == pageTab && root.isShown && status.parent === detail) {
-                        showCategory(index, enter = true, romFoldersOption = romFoldersOption)
-                    }
+                    if (activeTab == pageTab && root.isShown && status.parent === detail) openRomFolders()
                 }
-                returnFromSubpage = { showCategory(index, enter = true, restoreOption = romFoldersOption) }
-                listBack = returnFromSubpage
-                option("Back", "Return to Library.") { returnFromSubpage?.invoke() }
-                first = null
+                if (!nest) {
+                    returnFromSubpage = { showCategory(index, enter = true, restoreOption = romFoldersOption) }
+                    listBack = returnFromSubpage
+                    option("Back", "Return to Library.") { returnFromSubpage?.invoke() }
+                    first = null
+                }
                 detail.addView(status)
                 val add = option("Add ROM folder", "Choose a global folder. Retro Cove will look for system folders inside it.") {
                     if (!scanner.busy) pickRomFolder { uri ->
@@ -3917,13 +3962,14 @@ open class MainActivity : Activity() {
                 val cancel = option("Cancel scan", "Stop scanning and keep the results found so far.") { scanner.cancel() }
                 val folders = repository.collectionRoots().map { uri ->
                     val path = runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrDefault(uri.toString())
+                    val folderRow = optionRows.size
                     option("ROM folder · $path", "Remove this folder from automatic discovery.") {
-                        val backToFolders = { showCategory(index, enter = true, romFoldersOption = romFoldersOption) }
+                        val backToFolders = { openRomFolders(folderRow) }
                         showChoices("Remove ROM folder?", backToFolders, listOf(
                             Choice("Keep folder", choose = backToFolders),
                             Choice("Remove folder reference") {
                                 runCatching { repository.removeCollectionRoot(uri) }
-                                    .onSuccess { backToFolders() }.onFailure { showDataError(it) }
+                                    .onSuccess { openRomFolders() }.onFailure { showDataError(it) }
                             }
                         ), "$path\n\nExisting system assignments and ROM files are kept.")
                     }
@@ -3937,8 +3983,9 @@ open class MainActivity : Activity() {
                     status.text = scanner.status
                     if (scanner.busy) {
                         cancel.visibility = View.VISIBLE
-                        cancel.isEnabled = !scanner.cancelling
-                        if (add.hasFocus() || scan.hasFocus()) cancel.requestFocus()
+                        // In the panel it stays selectable while cancelling: losing the selection there closes the page.
+                        cancel.isEnabled = nest || !scanner.cancelling
+                        if (add.hasFocus() || scan.hasFocus() || scanDetails.hasFocus() || folders.any { it.hasFocus() }) cancel.requestFocus()
                         add.visibility = View.GONE
                         scan.visibility = View.GONE
                     } else {
@@ -3989,8 +4036,9 @@ open class MainActivity : Activity() {
                 }
                 "Library" -> {
                     val romFoldersRow = optionRows.size
-                    option("ROM folders & scanner", "Add global ROM folders and scan your collection.") {
-                        showCategory(index, enter = true, romFoldersOption = romFoldersRow)
+                    option("ROM folders & scanner", "Add global ROM folders and scan your collection.", preview = true) {
+                        if (glassPanel() == null) showCategory(index, enter = true, romFoldersOption = romFoldersRow)
+                        else showCategory(index, enter = true, subpage = Subpage("ROM folders & scanner", returnToParent(romFoldersRow)))
                     }
                     val startup = UserDataStore.int(this, "scanOnStartup", 1) != 0
                     option("Scan on startup", "Refresh saved ROM folders when Retro Cove starts.", if (startup) "On" else "Off") {
@@ -4409,6 +4457,8 @@ open class MainActivity : Activity() {
                 val target = preferred?.let(optionRows::getOrNull)?.takeIf { it.isEnabled && it.visibility==View.VISIBLE } ?: first
                 val destination = target ?: firstOption()
                 if (sameCategory && restoreOption == null) detailScroll.scrollTo(0, previousScroll)
+                // A page with nothing to choose holds the selection itself, or the list would take it and close the page.
+                if (destination == null && nest) { detail.isFocusableInTouchMode = true; detail.requestFocus() }
                 destination?.requestFocus()
                 if (destination != null && (restoreOption != null || destination === firstOption())) {
                     OneShotPreDrawListener.add(detailScroll) {
@@ -4567,6 +4617,9 @@ open class MainActivity : Activity() {
                                 if (topTabs && !single && step < 0 && current == 0) {
                                     revealOption(navigableRows.first())
                                     returnToCategory()
+                                } else if (inPanel() && step > 0 && current == navigableRows.lastIndex) {
+                                    // Text under the last option, such as the scan's details, scrolls into view.
+                                    glassPanel()?.nestedScroll?.smoothScrollBy(0, dp(90))
                                 } else focusOption(navigableRows[(current + step).coerceIn(navigableRows.indices)])
                             } else if (!topTabs) {
                                 val next = (pageCategory + step).coerceIn(categoryButtons.indices)

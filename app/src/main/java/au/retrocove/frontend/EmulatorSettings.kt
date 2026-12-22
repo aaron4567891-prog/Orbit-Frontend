@@ -70,8 +70,58 @@ object EmulatorSettings {
             }
         }
         private fun showDetail(index: Int) {
+            if (drawPage != null && described) { drawSoon(); return }
+            describeIn(GlowDetailPanel.find(view.rootView) ?: return, index)
+        }
+        private fun describeIn(panel: GlowDetailPanel, index: Int) {
             val info = describe?.takeIf { described }?.invoke(index) ?: return
-            GlowDetailPanel.find(view.rootView)?.showText(titles.getOrElse(index) { "" }.removePrefix("✓  ").trim(), info.about, info.state)
+            panel.showText(titles.getOrElse(index) { "" }.removePrefix("✓  ").trim(), info.about, info.state) {
+                buttons.getOrNull(index)?.performClick()
+            }
+        }
+        /**
+         * Draws the page a row opens into the glass panel, without giving it the selection. Set before [populate],
+         * a row's page then shows as soon as the row is selected, as the settings rows do, and A moves into it.
+         */
+        var drawPage: ((Int) -> Unit)? = null
+        /** The row whose page the panel is showing. */
+        private var drawn = -1
+        private val drawTask = Runnable {
+            val panel = GlowDetailPanel.find(view.rootView) ?: return@Runnable
+            // A page that has been opened keeps the panel.
+            if (!view.isAttachedToWindow || panel.hasFocus()) return@Runnable
+            val row = buttons.getOrNull(cursor)
+            if (drawn == cursor && panel.nested && row != null) return@Runnable
+            panel.closeNested()
+            if (row == null) return@Runnable
+            describeIn(panel, cursor)
+            runCatching { drawPage?.invoke(cursor) }.onFailure { android.util.Log.w("OrbitSettings", "Preview failed", it) }
+            drawn = cursor
+            // Touched, the page opens properly first, as it does with A.
+            if (panel.nested) panel.preview = { row.performClick() }
+        }
+        /** After a moment, so scrolling quickly past rows does not draw each one's page; the last one stays until then. */
+        private fun drawSoon() {
+            view.removeCallbacks(drawTask)
+            if (!view.isAttachedToWindow) return
+            if (GlowDetailPanel.find(view.rootView)?.blank != false) view.post(drawTask) else view.postDelayed(drawTask, 90L)
+        }
+        /** A row pressed before its page was drawn: the panel still describes the row before it. */
+        private fun openingPage(index: Int) {
+            if (drawPage == null || !described) return
+            view.removeCallbacks(drawTask)
+            val panel = GlowDetailPanel.find(view.rootView) ?: return
+            if (drawn != index || !panel.nested) { panel.closeNested(); describeIn(panel, index) }
+            drawn = -1
+        }
+        /** Shows a row as the current one without taking the selection, for a page only drawn in the panel. */
+        fun showAt(index: Int) {
+            val row = buttons.getOrNull(index) ?: return
+            val previous = cursor
+            cursor = index
+            paint(previous); paint(index)
+            if (row.height == 0 || view.height == 0) row.post { if (view.isAttachedToWindow && cursor == index) reveal(row, animate = false) }
+            else reveal(row, animate = false)
         }
         private var cursor = 0
         val selectedIndex get()=cursor
@@ -84,8 +134,16 @@ object EmulatorSettings {
          */
         private fun lit(index: Int) = index == cursor &&
             (!OrbitPalette.glass || view.hasFocus() || view.rootView.findFocus() == null)
-        private val repaint = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { _, _ ->
+        private val repaint = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { _, focused ->
             if (cursor in buttons.indices) paint(cursor)
+            // Coming back from a page a row opened, the panel still carries that page's name, and the row may have a new state.
+            if (focused === view) {
+                buttons.getOrNull(cursor)?.let { row ->
+                    val shown = rowText(cursor, titles[cursor])
+                    if (row.text.toString() != shown.toString()) row.text = shown
+                }
+                showDetail(cursor)
+            }
         }
 
         private fun paint(index: Int) {
@@ -122,6 +180,9 @@ object EmulatorSettings {
             cursor = 0
             titles = labels
             view.tag = if (described) GlowDetailPanel.DESCRIBED else null
+            drawn = -1
+            // The panel leaves a list that draws its own pages to show them.
+            if (described && drawPage != null) { GlowDetailPanel.pages[view] = true; drawSoon() }
             labels.forEachIndexed { index, label ->
                 val row = Button(activity).apply {
                     text = rowText(index, label); isAllCaps = false; gravity = android.view.Gravity.CENTER_VERTICAL
@@ -140,7 +201,7 @@ object EmulatorSettings {
                     defaultFocusHighlightEnabled = false
                     isFocusableInTouchMode = true
                     setPadding(dp(18), dp(10), dp(18), dp(10))
-                    setOnClickListener { focus(index);choose(index) }
+                    setOnClickListener { focus(index);openingPage(index);choose(index) }
                     setOnLongClickListener { onLongPress?.invoke(index);onLongPress!=null }
                     setOnKeyListener { _, key, event ->
                         when (key) {
@@ -207,6 +268,7 @@ object EmulatorSettings {
         }
         fun updateLabels(labels: List<String>) {
             titles = labels
+            drawn = -1
             labels.forEachIndexed { index, label -> buttons.getOrNull(index)?.let { row ->
                 val shown = rowText(index, label)
                 if(row.text.toString()!=shown.toString())row.text=shown
@@ -326,7 +388,10 @@ object EmulatorSettings {
         private var holdSidebar = false
         private var sidebarFillApplied = false
         /** The glow look: the sections are a tab bar across the top instead of a column down the side. */
-        private var glassTabs = false
+        /** Space at each side of a page that brings none of its own. */
+        internal var sideRoom = 0
+        internal var glassTabs = false
+            private set
         private var detailPanel: GlowDetailPanel? = null
         private var detailListening = false
 
@@ -957,6 +1022,11 @@ object EmulatorSettings {
             return
         }
         val panel = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        if ((window as? MenuWindow)?.glassTabs == true) {
+            // In line with the rows of the other tabs, which stand in from the edge of the window.
+            val side = (28 * activity.resources.displayMetrics.density).toInt()
+            panel.setPadding(side, side / 4, side, 0)
+        }
         val search = EditText(activity).apply { hint = "Search systems"; setSingleLine(); keepKeyboardInline() }
         if (OrbitPalette.glass) search.apply {
             // A glass search box, as Winhanced's "Find a game".
@@ -974,6 +1044,13 @@ object EmulatorSettings {
             val system = matches[index]
             val chosen = runCatching { repository.selected(system)?.let { shownName(activity, it) } }.getOrNull()
             Rows.Info(chosen ?: "Not chosen", "Choose the emulator that opens ${system.title} games. A game can have its own from its page.", opens = true)
+        }
+        // In Ember a system's emulators show in the panel as soon as it is selected.
+        if (OrbitPalette.glass) (window as? MenuWindow)?.let { menu ->
+            rows.drawPage = { index ->
+                menu.previewOnly = true
+                try { showPlayers(menu, matches[index], changed, {}) } finally { menu.previewOnly = false }
+            }
         }
         fun filter(query: String) {
             matches = sorted.filter { it.title.contains(query, true) || it.id.contains(query, true) }
@@ -1005,6 +1082,8 @@ object EmulatorSettings {
     }
     private fun showPlayers(window: PageHost, system: SystemSpec, changed: () -> Unit, back: () -> Unit, game: Game? = null, showHidden:Boolean=false) {
         val activity=window.activity
+        // Only drawn in Ember's panel: the list it opens from keeps the selection.
+        val previewOnly=(window as? MenuWindow)?.previewOnly==true
         val repository=EmulatorProfileRepository(activity)
         val installed = InstalledEmulators.available(activity, repository.forSystem(system), showHidden)
             .associateWith { it.installed(activity) }
@@ -1091,6 +1170,7 @@ object EmulatorSettings {
                 true
             } else rows.handle(key,event)
         }
-        rows.view.post { rows.focus((listRows().indexOfFirst { (it as? EmulatorGroups.Row.Choose)?.profile?.id==selected }+offset).coerceAtLeast(0)) }
+        fun chosenRow()=(listRows().indexOfFirst { (it as? EmulatorGroups.Row.Choose)?.profile?.id==selected }+offset).coerceAtLeast(0)
+        if(previewOnly)rows.showAt(chosenRow()) else rows.view.post { rows.focus(chosenRow()) }
     }
 }

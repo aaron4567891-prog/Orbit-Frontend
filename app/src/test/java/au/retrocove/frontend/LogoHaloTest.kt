@@ -15,4 +15,10 @@ class LogoHaloTest {
     @Test fun aLogoWithNoVisiblePixelsHasNoSaturation() {
         assertEquals(0f, LogoHalo.saturation(IntArray(16)), 0f)
     }
+
+    @Test fun onlyDarkSingleToneLogosAreLightened() {
+        assertEquals(0f, LogoHalo.lift(0.5f, 0.05f), 0f)    // shows already
+        assertEquals(0f, LogoHalo.lift(0.2f, 0.4f), 0f)     // has light parts of its own
+        assertEquals(0.3125f, LogoHalo.lift(0.2f, 0.05f), 0.001f)  // Game Boy's navy
+    }
 }

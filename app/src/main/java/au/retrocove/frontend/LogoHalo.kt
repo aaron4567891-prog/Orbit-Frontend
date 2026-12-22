@@ -71,6 +71,34 @@ internal object LogoHalo {
         }
     }
 
+    private class Tint(val filter: android.graphics.ColorFilter?)
+    private val darkTints = java.util.WeakHashMap<Bitmap, Tint>()
+
+    /** How far (0–1) a dark logo is moved towards white to show on a dark tile; 0 leaves it as it is. */
+    internal fun lift(luminance: Float, spread: Float) =
+        // Logos with their own light parts or outline (Pokémon mini) already show.
+        if (luminance >= 0.3f || spread >= 0.25f) 0f else (0.45f - luminance) / (1f - luminance)
+
+    /** Lightens a logo too dark to show on a dark tile (Game Boy's navy, PSP's grey); null for one that shows. */
+    fun onDark(logo: Bitmap): android.graphics.ColorFilter? = synchronized(darkTints) {
+        darkTints.getOrPut(logo) {
+            Tint(runCatching {
+                val sample = Bitmap.createScaledBitmap(logo, 160, (160f * logo.height / logo.width).toInt().coerceIn(1, 320), true)
+                val pixels = IntArray(sample.width * sample.height).also { sample.getPixels(it, 0, sample.width, 0, 0, sample.width, sample.height) }
+                if (sample !== logo) sample.recycle()
+                val luminance = luminance(pixels); val spread = luminanceSpread(pixels)
+                val lift = lift(luminance, spread)
+                if (isDarkMonochrome(saturation(pixels), luminance, spread)) whiteFilter
+                else if (lift <= 0f) null
+                else {
+                    val keep = 1f - lift; val add = 255f * lift
+                    android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                        keep, 0f, 0f, 0f, add,  0f, keep, 0f, 0f, add,  0f, 0f, keep, 0f, add,  0f, 0f, 0f, 1f, 0f))
+                }
+            }.getOrNull())
+        }.filter
+    }
+
     /** Solid grey panel with a solid light border, used behind logos and around the systems wheel. */
     internal const val WINDOW_FILL = 0xFF5F646B.toInt()
     internal const val WINDOW_BORDER = 0xFFC9CCD1.toInt()

@@ -84,17 +84,6 @@ internal class GlowHomeView(
     private val topCount = recent.size + 1
     private fun tileCount(tab: Int) = orders[tab].size
 
-    /** A saved order, keeping only tiles that still exist; a tile added since stands after the one it follows by default. */
-    private fun ordered(key: String, defaults: List<String>): MutableList<String> {
-        val saved = runCatching { org.json.JSONArray(UserDataStore.cachedString("settings", key) ?: "[]") }.getOrNull()
-        val order = saved?.let { list -> (0 until list.length()).map(list::optString) }.orEmpty()
-            .filter { it in defaults }.distinct().toMutableList()
-        defaults.forEachIndexed { index, tileKey ->
-            if (tileKey !in order) order.add(if (index == 0) 0 else order.indexOf(defaults[index - 1]) + 1, tileKey)
-        }
-        return order
-    }
-
     /** Whether the selected tile has been picked up: Left and Right carry it along its line. */
     private var moving = false
 
@@ -573,9 +562,31 @@ internal class GlowHomeView(
         }
         heroArea.set(0f, top, w, h)
         val target = OrbitThemeArtwork.artworkScreen(context, theme = theme)
-        val focus = OrbitThemeArtwork.heroFocus(context, OrbitThemeArtwork.systemHeroKey(theme, system.id, target))
+        val key = OrbitThemeArtwork.systemHeroKey(theme, system.id, target)
+        val focus = OrbitThemeArtwork.heroFocus(context, key)
+        // The bundled widescreen pictures have the system's logo printed low on the right, where it lay behind the
+        // tile's own. Drawn larger from the top, that strip falls below the screen and the console stays in view.
+        if (key == SystemDefaultBackgrounds.key(system.id) && bitmap.width < bitmap.height * 2.2f) {
+            val extra = w * (PRINTED_LOGO_ZOOM - 1f)
+            heroArea.set(-extra * 0.8f, top, w + extra * 0.2f, top + (h - top) * PRINTED_LOGO_ZOOM)
+        }
         // Cropped around the console as the Systems screen does; the selected tile already shows the system's name.
         OrbitThemeArtwork.drawHero(canvas, bitmap, heroArea, alpha, focus)
+    }
+
+    private val brightness = java.util.WeakHashMap<Bitmap, Float>()
+    /** How strongly (0–255) [picture] is shaded behind type: more the closer its brightness is to the type's. */
+    private fun systemShade(picture: Bitmap?, system: SystemSpec?): Float {
+        if (picture == null || system == null) return 0f
+        val bright = brightness.getOrPut(picture) {
+            runCatching {
+                val small = Bitmap.createScaledBitmap(picture, 16, 9, true)
+                val pixels = IntArray(16 * 9).also { small.getPixels(it, 0, 16, 0, 0, 16, 9) }
+                if (small !== picture) small.recycle()
+                LogoHalo.luminance(pixels)
+            }.getOrDefault(0.5f)
+        }
+        return 150f + 70f * if (GlowStyle.light) 1f - bright else bright
     }
 
     private val logoRequests = HashSet<String>()
@@ -645,7 +656,18 @@ internal class GlowHomeView(
         val shade = if (sharpSystem != null) mix(40f, 20f, park) else mix(120f, 45f, park)
         paint.color = DeckStyle.withAlpha(theme.background, shade.toInt())
         canvas.drawRect(0f, screenTop, w, h, paint)
-        if (park < 1f && (sharpWide || previousWide)) {
+        // A system's picture can be white or crowded, so it is shaded behind the heading and from the tabs down.
+        val cover = ((if (previousSharp != null) systemShade(previousSharp, previousSystem) else 0f) * (1f - fade) +
+            systemShade(sharp, sharpSystem) * fade) * (1f - park)
+        if (cover > 0f) {
+            val tint = if (GlowStyle.light) theme.background else GlowStyle.mix(theme.background, Color.BLACK, 0.3f)
+            fun at(amount: Float) = DeckStyle.withAlpha(tint, (cover * amount).toInt().coerceIn(0, 255))
+            paint.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(at(0.6f), at(0.55f), at(0f), at(0f), at(0.85f), at(1f), at(1f)),
+                floatArrayOf(0f, 0.16f, 0.3f, 0.4f, 0.58f, 0.68f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawRect(0f, screenTop, w, h, paint)
+            paint.shader = null
+        }
+        if (park < 1f && (sharpWide || previousWide) && sharpSystem == null) {
             paint.shader = LinearGradient(0f, h * 0.45f, 0f, h, Color.TRANSPARENT,
                 DeckStyle.withAlpha(theme.background, (150 * (1f - park)).toInt()), Shader.TileMode.CLAMP)
             canvas.drawRect(0f, h * 0.45f, w, h, paint)
@@ -923,7 +945,8 @@ internal class GlowHomeView(
         canvas.restore()
         paint.xfermode = fadeOut
         paint.shader = LinearGradient(0f, floor, 0f, floor + reach, Color.argb(80, 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        canvas.drawRect(card.left, floor, card.right, floor + reach, paint)
+        // Past the layer's own edges, so its last, part-covered line of pixels is faded too rather than left as a hard rule.
+        canvas.drawRect(card.left - 2f, floor - 2f, card.right + 2f, floor + reach + 2f, paint)
         paint.shader = null
         paint.xfermode = null
         canvas.restoreToCount(layer)
@@ -1149,6 +1172,7 @@ internal class GlowHomeView(
             // Full strength: the glass before it leaves the paint faint.
             paint.color = Color.WHITE
             paint.colorFilter = LogoHalo.systemFilter(system.id)
+                ?: if (GlowStyle.light || SystemsPanel.systemLogoColour(system.id) == SystemsPanel.SystemLogoColour.ORIGINAL) null else LogoHalo.onDark(logo)
             canvas.drawBitmap(logo, null, RectF(card.centerX() - dw / 2f, cy - dh / 2f, card.centerX() + dw / 2f, cy + dh / 2f), paint)
             paint.colorFilter = null
             canvas.drawText(ellipsize(label, card.width() * 0.9f), card.centerX(), card.top + card.height() * 0.87f, text)
@@ -1162,7 +1186,7 @@ internal class GlowHomeView(
     private fun drawSettingsTile(canvas: Canvas, label: String, lit: Boolean, h: Float) {
         val size = h * 0.04f
         val left = card.left + card.width() * 0.085f; val top = card.top + card.height() * 0.15f
-        drawSettingsIcon(canvas, label, left + size / 2f, top + size / 2f, size / 2f, if (lit) theme.accent else GlowStyle.ink())
+        drawSettingsIcon(canvas, label, left + size / 2f, top + size / 2f, size / 2f, if (lit) GlowStyle.accentInk() else GlowStyle.ink())
         text.typeface = GlowStyle.MEDIUM
         text.textSize = h * 0.036f
         text.color = GlowStyle.ink()
@@ -1260,6 +1284,25 @@ internal class GlowHomeView(
         private const val SETTLE_MS = 150L
         private const val HOLD_DELAY_MS = 300L
         private const val HOLD_STEP_MS = 110L
+        /** How much larger than the screen a picture with a printed logo is drawn, to take the logo off its bottom. */
+        private const val PRINTED_LOGO_ZOOM = 1.28f
+        /** [systems] as their tiles stand on Home, where Y moves them, so the library's tabs run in the same order. */
+        fun inHomeOrder(systems: List<SystemSpec>): List<SystemSpec> {
+            val byKey = systems.associateBy { SYSTEM + it.id }
+            return ordered(LIBRARY_ORDER_KEY, listOf(ALL_GAMES, THEATRE, REMOTE_PLAY, APPS) + byKey.keys).mapNotNull(byKey::get)
+        }
+        private fun ordered(key: String, defaults: List<String>): MutableList<String> {
+            val saved = runCatching { org.json.JSONArray(UserDataStore.cachedString("settings", key) ?: "[]") }.getOrNull()
+            return arrange(saved?.let { list -> (0 until list.length()).map(list::optString) }.orEmpty(), defaults)
+        }
+        /** A saved order, keeping only tiles that still exist; a tile added since stands after the one it follows by default. */
+        internal fun arrange(saved: List<String>, defaults: List<String>): MutableList<String> {
+            val order = saved.filter { it in defaults }.distinct().toMutableList()
+            defaults.forEachIndexed { index, tileKey ->
+                if (tileKey !in order) order.add(if (index == 0) 0 else order.indexOf(defaults[index - 1]) + 1, tileKey)
+            }
+            return order
+        }
         private const val LIBRARY_ORDER_KEY = "glowHomeLibraryOrder"
         private const val SETTINGS_ORDER_KEY = "glowHomeSettingsOrder"
         const val ALL_GAMES = "allGames"

@@ -185,7 +185,8 @@ internal class GlowTheatreView(
                 text.typeface = heavy
                 text.textSize = side * 0.24f
                 text.letterSpacing = -0.03f
-                text.color = app.color
+                // Purple Tubi and blue Chiaki are lightened until they show on the glass.
+                text.color = GlowStyle.readable(app.color, GlowStyle.mix(theme.background, Color.rgb(120, 124, 136), if (GlowStyle.light) 0f else 0.45f), 3f)
                 text.textAlign = Paint.Align.CENTER
                 val word = app.name.lowercase()
                 val room = side * 0.82f

@@ -133,7 +133,7 @@ open class MainActivity : Activity() {
 
     /** The second screen's card for a shelf: 0 the Theatre, 1 PS Remote Play. */
     private fun shelfBrowse(shelf: Int) = if (shelf == 0)
-        CompanionBrowse("glowTheatre", "Theatre", "${shelfApps(0).size} video apps", iconResource = R.drawable.ic_companion_display)
+        CompanionBrowse("glowTheatre", "Theatre", "${shelfApps(0).size} video apps", iconResource = R.drawable.ic_companion_theatre)
     else CompanionBrowse("glowRemotePlay", "PS Remote Play", "Play your PlayStation from here",
         icon = getDrawable(R.drawable.glow_playstation), iconResource = R.drawable.ic_companion_display)
 
@@ -1028,6 +1028,8 @@ open class MainActivity : Activity() {
     }
 
     /** The library's tabs before the systems in the glow look: every game, then the two shelves of apps. */
+    /** The systems in the order the library's tabs show them: Ember's follow Home's tiles, which the player can move. */
+    private val tabSystems get() = if (OrbitPalette.glass) GlowHomeView.inHomeOrder(populated) else populated
     private val glowLeadTabs = listOf("All Games", "Theatre", "PS Remote Play")
 
     /**
@@ -1035,8 +1037,9 @@ open class MainActivity : Activity() {
      * L1 or R1 opens the next one with its covers already in place. From All Games, the first system is next.
      */
     private fun warmNeighbourTabs() {
-        val at = if (allGames) -1 else populated.indexOf(system)
-        val picks = listOf(at + 1, at - 1).mapNotNull(populated::getOrNull).flatMap { spec ->
+        val order = tabSystems
+        val at = if (allGames) -1 else order.indexOf(system)
+        val picks = listOf(at + 1, at - 1).mapNotNull(order::getOrNull).flatMap { spec ->
             pages[spec.id]?.games.orEmpty().take(NEIGHBOUR_COVERS).map { spec to it }
         }
         gameLogos.warm(picks, "cover", "3dbox")
@@ -1090,7 +1093,7 @@ open class MainActivity : Activity() {
             val at = IntArray(2).also(home::getLocationOnScreen)
             GlowStyle.libraryTop = at[1]; GlowStyle.libraryHeight = home.height
         }
-        val tabs = glowLeadTabs + populated.map { it.title }
+        val tabs = glowLeadTabs + tabSystems.map { it.title }
         val title = glowLeadTabs[shelf + 1]
         val theme = OrbitThemes.current()
         val content = findViewById<ViewGroup>(android.R.id.content)
@@ -1130,7 +1133,7 @@ open class MainActivity : Activity() {
         if (next in 0..1) { showShelf(next); return }
         // The page underneath changes and the shelf goes in the same frame. When the page the step leads to is
         // already the one underneath (the shelf was opened from it), the shelf just goes.
-        val first = populated.firstOrNull()
+        val first = tabSystems.firstOrNull()
         val already = deckLibrary != null && library && activeTab == 0 &&
             if (next < 0) allGames else !allGames && first != null && system == first
         closeShelf()
@@ -1233,23 +1236,24 @@ open class MainActivity : Activity() {
 
     private fun switchGameListSystem(step: Int) {
         // The glow look's library has the list of every game as its first tab, before the systems.
-        if (deckLibrary != null && OrbitPalette.glass && populated.isNotEmpty()) {
-            val current = populated.indexOf(system)
+        val order = tabSystems
+        if (deckLibrary != null && OrbitPalette.glass && order.isNotEmpty()) {
+            val current = order.indexOf(system)
             // The tabs run All Games, Theatre, PS Remote Play, then the systems, and wrap round.
             if (allGames) {
                 if (step > 0) { showTheatre(); return }
-                val target = systems.indexOf(populated.last())
+                val target = systems.indexOf(order.last())
                 if (target >= 0) { focusedSystemIndex = target; openSystem(target) }
                 return
             }
             if (step < 0 && current == 0) { showRemotePlay(); return }
-            if (step > 0 && current == populated.lastIndex) { openAllGames(); return }
+            if (step > 0 && current == order.lastIndex) { openAllGames(); return }
         }
-        if (populated.size < 2) return
-        val current = populated.indexOf(system)
+        if (order.size < 2) return
+        val current = order.indexOf(system)
         val next = if (current < 0) {
-            if (step < 0) populated.last() else populated.first()
-        } else populated[Math.floorMod(current + step, populated.size)]
+            if (step < 0) order.last() else order.first()
+        } else order[Math.floorMod(current + step, order.size)]
         val index = systems.indexOf(next)
         if (index < 0 || index == selected) return
         activeGameWheel()?.endMotion()
@@ -5169,11 +5173,12 @@ open class MainActivity : Activity() {
         val spec = system
         val entries = games
         gameCursor = gameCursor.coerceIn(entries.indices)
-        val systemTabs = populated.map { it.title to (pages[it.id]?.games?.size ?: 0) }
+        val order = tabSystems
+        val systemTabs = order.map { it.title to (pages[it.id]?.games?.size ?: 0) }
         // The glow look puts the list of every game first.
         val tabs = if (DeckStyle.glow(theme)) listOf("All Games" to systemTabs.sumOf { it.second }) + glowLeadTabs.drop(1).map { it to 0 } + systemTabs else systemTabs
         lateinit var view: DeckLibraryView
-        view = DeckLibraryView(this, theme, spec, entries, tabs, populated.indexOf(spec).coerceAtLeast(0) + (tabs.size - systemTabs.size), gameLogos, gameCursor, deckPageOpen,
+        view = DeckLibraryView(this, theme, spec, entries, tabs, order.indexOf(spec).coerceAtLeast(0) + (tabs.size - systemTabs.size), gameLogos, gameCursor, deckPageOpen,
             selected = { gameCursor = it },
             settled = { index ->
                 DualScreenCoordinator.refreshMedia()
@@ -5215,7 +5220,7 @@ open class MainActivity : Activity() {
             gameCursor = games.indexOf(game).coerceAtLeast(0)
         }
         follow(allGamesCursor)
-        val tabs = listOf("All Games" to entries.size) + glowLeadTabs.drop(1).map { it to 0 } + populated.map { it.title to (pages[it.id]?.games?.size ?: 0) }
+        val tabs = listOf("All Games" to entries.size) + glowLeadTabs.drop(1).map { it to 0 } + tabSystems.map { it.title to (pages[it.id]?.games?.size ?: 0) }
         lateinit var view: DeckLibraryView
         view = DeckLibraryView(this, theme, entries[allGamesCursor].first, entries.map { it.second }, tabs, 0, gameLogos, allGamesCursor, deckPageOpen,
             selected = ::follow,

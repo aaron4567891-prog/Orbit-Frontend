@@ -15,12 +15,24 @@ internal val retroAchievementsSystem = SystemSpec(
 )
 private val initialSystems = listOf(
     SystemSpec("psx", "PlayStation", "PS", "THE ORIGINAL PLAY", setOf("cue", "chd", "pbp", "iso")),
-    SystemSpec("snes", "Super Nintendo", "SN", "16-BIT CLASSICS", setOf("sfc", "smc")),
-    SystemSpec("gba", "Game Boy Advance", "GB", "POCKET-SIZED ADVENTURES", setOf("gba")),
+    SystemSpec("snes", "Super Nintendo", "SNES", "16-BIT CLASSICS", setOf("sfc", "smc")),
+    SystemSpec("gba", "Game Boy Advance", "GBA", "POCKET-SIZED ADVENTURES", setOf("gba")),
     SystemSpec("nds", "Nintendo DS", "DS", "TWO SCREENS. MORE POSSIBILITIES.", setOf("nds")),
-    SystemSpec("3ds", "Nintendo 3DS", "3D", "ANOTHER DIMENSION", setOf("3ds", "cci", "cxi")),
-    SystemSpec("psp", "PlayStation Portable", "PP", "GREAT GAMES, ANYWHERE", setOf("iso", "cso", "chd"))
+    SystemSpec("3ds", "Nintendo 3DS", "3DS", "ANOTHER DIMENSION", setOf("3ds", "cci", "cxi")),
+    SystemSpec("psp", "PlayStation Portable", "PSP", "GREAT GAMES, ANYWHERE", setOf("iso", "cso", "chd"))
 )
+/** What a system is called on the badge of a cover, where the first letters of its id do not say. */
+private val shortNames = mapOf("atari2600" to "2600", "atari5200" to "5200", "atari7800" to "7800", "atari800" to "800", "atarijaguar" to "JAG",
+    "atarijaguarcd" to "JCD", "atarilynx" to "LYNX", "atarist" to "ST", "atarixe" to "XE", "amigacd32" to "CD32", "android" to "AND",
+    "androidapps" to "APP", "androidgames" to "AND", "arcade" to "ARC", "colecovision" to "CV", "dreamcast" to "DC", "famicom" to "FC",
+    "fbneo" to "FBN", "gameandwatch" to "G&W", "gamegear" to "GG", "genesis" to "GEN", "intellivision" to "INTV", "mastersystem" to "SMS",
+    "megacd" to "MCD", "megacdjp" to "MCD", "megadrive" to "MD", "megadrivejp" to "MD", "model2" to "M2", "model3" to "M3",
+    "neogeo" to "NEO", "neogeocd" to "NGCD", "neogeocdjp" to "NGCD", "pcengine" to "PCE", "pcenginecd" to "PCCD", "pokemini" to "MINI",
+    "psvita" to "VITA", "satellaview" to "BSX", "saturn" to "SAT", "saturnjp" to "SAT", "scummvm" to "SCVM", "sega32x" to "32X",
+    "sega32xjp" to "32X", "sega32xna" to "32X", "segacd" to "SCD", "sg-1000" to "SG1K", "snesna" to "SNES", "steam" to "STM",
+    "supergrafx" to "SGFX", "switch" to "NS", "tg-cd" to "TGCD", "triforce" to "TRI", "vectrex" to "VEC", "virtualboy" to "VB",
+    "windows" to "WIN", "windows3x" to "WIN", "windows9x" to "WIN", "wonderswan" to "WS", "wonderswancolor" to "WSC", "xbox360" to "360",
+    "xboxone" to "XB1", "zxspectrum" to "ZX")
 val systems: List<SystemSpec> get() = SystemCatalog.entries
 
 object SystemCatalog {
@@ -39,7 +51,7 @@ object SystemCatalog {
             val id = item.getString("id").let { if (it == "n3ds") "3ds" else it }
             val ext = item.getJSONArray("extensions")
             val previous = initialSystems.find { it.id == id }
-            SystemSpec(id, previous?.title ?: item.getString("title"), previous?.short ?: id.take(4).uppercase(),
+            SystemSpec(id, previous?.title ?: item.getString("title"), previous?.short ?: shortNames[id] ?: id.take(4).uppercase(),
                 previous?.subtitle ?: "${item.getInt("players")} ANDROID LAUNCH PROFILES",
                 (0 until ext.length()).map { ext.getString(it) }.toSet() + when(id) { "steam" -> setOf("steamappid");"psvita" -> setOf("dpt");"ps3" -> setOf("iso","ps3folder");else -> emptySet() })
         }

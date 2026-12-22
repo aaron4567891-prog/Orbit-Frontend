@@ -356,13 +356,15 @@ internal object GlowStyle {
     /** A small round badge in a cover's bottom corner naming its system, as a store's mark would. */
     fun drawBadge(canvas: Canvas, paint: Paint, text: TextPaint, label: String, card: RectF, h: Float) {
         val r = h * 0.017f
-        val cx = card.right - r - h * 0.009f; val cy = card.bottom - r - h * 0.009f
+        text.typeface = Typeface.DEFAULT_BOLD
+        text.textSize = r * (if (label.length > 2) 0.8f else 0.9f)
+        text.letterSpacing = 0f
+        // Round for two letters, and as wide as it needs to be for more.
+        val half = maxOf(r, text.measureText(label) / 2f + r * 0.5f)
+        val cx = card.right - half - h * 0.009f; val cy = card.bottom - r - h * 0.009f
         paint.shader = null; paint.style = Paint.Style.FILL
         paint.color = Color.argb(215, 20, 24, 34)
-        canvas.drawCircle(cx, cy, r, paint)
-        text.typeface = Typeface.DEFAULT_BOLD
-        text.textSize = r * (if (label.length > 2) 0.72f else 0.9f)
-        text.letterSpacing = 0f
+        canvas.drawRoundRect(cx - half, cy - r, cx + half, cy + r, r, r, paint)
         text.color = Color.WHITE
         text.textAlign = Paint.Align.CENTER
         canvas.drawText(label, cx, cy - (text.ascent() + text.descent()) / 2f, text)

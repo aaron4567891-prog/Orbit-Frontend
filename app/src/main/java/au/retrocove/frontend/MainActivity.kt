@@ -1583,9 +1583,12 @@ open class MainActivity : Activity() {
         android.util.Log.i("OrbitStartup","Emulator profiles ready in ${android.os.SystemClock.elapsedRealtime()-began} ms")
     }
     private fun publishScannedSystem(spec:SystemSpec,report:RomScanResult) {
+        // Converted games have taken over their old files' artwork, and what was kept with it.
+        val artMoved = !showingCompanion && ConvertedGames.takeMoved(spec.id)
+        if (artMoved) scrapedMediaChanged()
         val scannedPage = page(spec, report)
         val previous = pages[spec.id]
-        if (showingCompanion || previous == scannedPage) return
+        if (showingCompanion || (previous == scannedPage && !artMoved)) return
         pages = pages + (spec.id to scannedPage)
         populated = if (scannedPage.games.isEmpty()) populated - spec else systems.filter { it == spec || it in populated }
         val countChanged = (previous?.games?.size ?: 0) != scannedPage.games.size

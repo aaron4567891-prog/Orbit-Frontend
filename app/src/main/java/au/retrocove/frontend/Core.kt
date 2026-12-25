@@ -133,6 +133,9 @@ class LibraryRepository(private val context: Context) {
             .put("errors", org.json.JSONArray(result.errors)).put("games", org.json.JSONArray(result.games.map { org.json.JSONObject().put("title", it.title).put("uri", it.uri).put("fileName", it.fileName).put("directory",it.directory) }))
         UserDataStore.writeLibrary(context, system.id, json.toString())
         reports[cacheKey(system,paths)]=result
+        // With a folder unread, a game's old file may only seem to be gone.
+        if (result.errors.isEmpty()) runCatching { ConvertedGames.update(context, system, result.games, extensions) }
+            .onFailure { android.util.Log.w("OrbitLibrary", "Could not look for converted ${system.title} games", it) }
         return result
     }
     fun populatedSystems(reports: Map<SystemSpec, RomScanResult> = emptyMap()): List<SystemSpec> = systems.filter {

@@ -234,6 +234,68 @@ object UserDataStore {
         check(failures.isEmpty()) { "Could not delete ${failures.size} media file(s). Check folder access and try again." }
     }
 
+    /**
+     * Gives the artwork records, custom artwork, names, play time and lists of games to the files that replaced them:
+     * [moves] is each old address and its new one. The pictures themselves stay where they are.
+     */
+    @Synchronized
+    internal fun moveGames(context: Context, system: String, moves: Map<String, String>): Boolean {
+        initialize(context)
+        check(accessError == null) { accessError!! }
+        val done = linkedMapOf<String, String>()
+        for ((old, new) in moves) runCatching {
+            val from = ScraperClient.gameKey(old)
+            val group = "$system/${ScraperClient.gameKey(new)}"
+            val records = listOf("media", "media-index").mapNotNull { resolveMediaFolder(listOf(it, system, from)) }
+                .flatMap { folder -> mediaRecords(folder).map { (name, record) -> Triple(folder, name, record) } }
+            if (records.isEmpty()) return@runCatching
+            val target = requireNotNull(resolveMediaFolder(listOf("media-index") + group.split('/'), create = true))
+            for ((_, name, record) in records) {
+                if (record.has("romUri")) record.put("romUri", new)
+                // Pictures kept in the old game's own folder are still found there.
+                for (file in ScraperClient.objects(record.opt("files"))) {
+                    val path = file.optString("file")
+                    if (path.isNotBlank() && !path.startsWith("@/")) file.put("file", "@/$system/$from/$path")
+                }
+                target.write(name, record.toString(2).toByteArray())
+            }
+            // Only once the new records are written do the old ones go.
+            for ((folder, name, _) in records) folder.deleteFile(name)
+            ArtworkCopies.changed(context, "$system/$from")
+            ArtworkCopies.changed(context, group)
+            done[old] = new
+        }.onFailure { android.util.Log.w("OrbitLibrary", "Could not move a converted game's artwork", it) }
+        if (done.isEmpty()) return false
+        mediaRecordCache.clear(); mediaDirectories.evictAll()
+        runCatching { movedSettings(state!!, done)?.let { save(context, it) } }
+            .onFailure { android.util.Log.w("OrbitLibrary", "Could not move converted games' settings", it) }
+        CustomCollections.version++
+        return true
+    }
+
+    /** [settings] with the games in [moves] at their new addresses, or null if it says nothing of them. */
+    internal fun movedSettings(settings: JSONObject, moves: Map<String, String>): JSONObject? {
+        val before = settings.toString()
+        var text = before
+        for ((old, new) in moves) {
+            // Settings for one game are kept under its key. A new file that has some already keeps its own.
+            val key = ScraperClient.gameKey(new)
+            if (key !in text) text = text.replace(ScraperClient.gameKey(old), key)
+        }
+        val next = JSONObject(text)
+        val library = next.optJSONObject("library")
+        for (name in listOf("recentGames", "favouriteGames", "customCollections")) {
+            val saved = library?.opt(name) ?: continue
+            val lists = runCatching { CustomCollections.decode(org.json.JSONArray(saved.toString())) }.getOrNull() ?: continue
+            if (lists.none { list -> list.games.any { it.uri in moves } }) continue
+            val changed = CustomCollections.encode(lists.map { list ->
+                list.copy(games = list.games.map { it.copy(uri = moves[it.uri] ?: it.uri) }.distinctBy { it.systemId to it.uri })
+            })
+            library.put(name, if (saved is String) changed.toString() else changed)
+        }
+        return next.takeIf { it.toString() != before }
+    }
+
     private fun mediaRecords(folder: DataFolder): List<Pair<String, JSONObject>> = folder.entries().mapNotNull { (name, directory) ->
         if (directory || (name !in scraperRecords && !(name.startsWith("import-") && name.endsWith(".json")))) {
             return@mapNotNull null
@@ -340,6 +402,9 @@ object UserDataStore {
         val next = JSONObject(state.toString())
         val values = next.optJSONObject(section) ?: JSONObject().also { next.put(section, it) }
         if (value == null) values.remove(key) else values.put(key, value)
+        save(context, next)
+    }
+    private fun save(context: Context, next: JSONObject) {
         val bytes = next.toString(2).toByteArray()
         val old = root!!.read("settings.json")
         if (old != null) root!!.write("settings-backup.json", old)

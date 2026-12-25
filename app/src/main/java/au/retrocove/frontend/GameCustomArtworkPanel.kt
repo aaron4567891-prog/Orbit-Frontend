@@ -20,7 +20,7 @@ import org.json.JSONObject
 /** Top-screen artwork assignments in Game Settings. */
 internal class GameCustomArtworkPanel(
     private val activity: MainActivity,
-    private val menu: EmulatorSettings.MenuWindow,
+    window: () -> EmulatorSettings.MenuWindow,
     private val system: SystemSpec,
     private val game: Game
 ) {
@@ -28,8 +28,12 @@ internal class GameCustomArtworkPanel(
         val worker = Executors.newSingleThreadExecutor()
     }
 
+    /** The window it shows in, made when first needed: its pictures can be read before there is one. */
+    private val menu by lazy(window)
     private val group = GameCustomArtwork.group(system, game)
     private var selected = 0
+    /** The scraped pictures last read, by kind, or null before they have been. */
+    private var scraped: Map<String, Bitmap>? = null
     private var updatingArtwork = false
     private data class ArtworkRow(
         val image: View,
@@ -43,6 +47,19 @@ internal class GameCustomArtworkPanel(
         text = value
         textSize = size
         setTextColor(color)
+    }
+
+    /** Reads the pictures ahead, so the page can open with them in place. */
+    fun prepare() {
+        val screen = OrbitThemeArtwork.artworkScreen(activity, "top")
+        val hidden = GameCustomArtwork.removed(group, screen)
+        val own = GameCustomArtwork.roles.filter { it !in hidden }.mapNotNull { GameCustomArtwork.file(group, screen, it) }
+        val wanted = GameCustomArtwork.roles.map { if (it == GameCustomArtwork.HERO) ScreenMediaSettings.background(screen) else it }.toSet()
+        worker.execute {
+            own.forEach { file -> runCatching { OrbitThemeArtwork.load(activity.applicationContext, file) } }
+            val images = runCatching { scrapedPreviews(wanted) }.getOrDefault(emptyMap())
+            activity.runOnUiThread { if (scraped == null) scraped = images }
+        }
     }
 
     fun showImages(back: () -> Unit) {
@@ -124,6 +141,7 @@ internal class GameCustomArtworkPanel(
                 val images = runCatching { scrapedPreviews(previewTargets.map { it.first }.toSet()) }
                     .getOrDefault(emptyMap())
                 activity.runOnUiThread {
+                    scraped = scraped.orEmpty() - previewTargets.map { it.first }.toSet() + images
                     if (menu.dialog.isShowing && menu.revision == revision) {
                         previewTargets.forEach { (category, show) -> show(images[category]) }
                     }
@@ -222,6 +240,7 @@ internal class GameCustomArtworkPanel(
         val category = if (role == GameCustomArtwork.HERO) ScreenMediaSettings.background(screen) else role
         val scrapedPreview = showScraped?.takeIf { category !in setOf("videos", "manuals", "theme", "off") }
             ?.let { category to it }
+        scraped?.let { images -> scrapedPreview?.second?.invoke(images[category]) }
         return ArtworkRow(choice, remove, scrapedPreview)
     }
 

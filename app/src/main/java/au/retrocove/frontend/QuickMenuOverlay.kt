@@ -39,7 +39,11 @@ internal class QuickMenuOverlay(
 ) : View(activity) {
     var logoFilter: android.graphics.ColorFilter? = logoFilter
         set(value) { field = value; invalidate() }
-    class Action(val label: () -> String, val closes: Boolean = false, val run: () -> Unit)
+    /**
+     * [opens]: runs an action that opens a window over this screen. The menu stays as it is until the action says its
+     * window is up, so the screen behind never shows in between.
+     */
+    class Action(val label: () -> String, val closes: Boolean = false, val opens: ((shown: () -> Unit) -> Unit)? = null, val run: () -> Unit = {})
     private class Page(val title: String?, val actions: List<Action>, val index: Int, val scroll: Int)
 
     private var actions = initialActions
@@ -208,7 +212,12 @@ internal class QuickMenuOverlay(
 
     private fun choose(position: Int) {
         val action = actions.getOrNull(position) ?: return
-        if (action.closes) close(action.run) else { action.run(); invalidate() }
+        val opens = action.opens
+        if (opens != null) {
+            if (closing) return
+            closing = true
+            opens { if (parent != null) finish(null) }
+        } else if (action.closes) close(action.run) else { action.run(); invalidate() }
     }
 
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {

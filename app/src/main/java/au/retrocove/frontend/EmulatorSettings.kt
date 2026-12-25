@@ -399,7 +399,7 @@ object EmulatorSettings {
          * A full-height column of section tabs beside every page. Moving between tabs shows that
          * section straight away; Right or A moves into it, and Left or B comes back.
          */
-        fun sidebar(labels: List<String>, selected: Int, slideIn: Boolean = true,
+        fun sidebar(labels: List<String>, selected: Int, slideIn: Boolean = true, startInPage: Boolean = false,
             leave: (Int) -> Unit = { dialog.dismiss() }, select: (Int) -> Unit) {
             val dp = { n: Int -> (n * activity.resources.displayMetrics.density).toInt() }
             sidebarSelect = select
@@ -485,7 +485,9 @@ object EmulatorSettings {
                 // hands focus to the first tab (General) for a frame before its new rows take it.
                 else allowSidebarFocus(false)
             }
-            chooseSidebar(selected.coerceIn(labels.indices), hold = true)
+            // Starting in the page, the bar never has the selection, not even for the window's first frame.
+            if (startInPage) allowSidebarFocus(false)
+            chooseSidebar(selected.coerceIn(labels.indices), hold = !startInPage)
             // Ember's tab bar never keeps focus: the window opens on the page's first row, not on the bar.
             if (glass) sidebarTabs[sidebarIndex].post { if (sidebarTabs.any { it.hasFocus() }) enterPage() }
             // The drawer slides in from the left edge as the window opens.

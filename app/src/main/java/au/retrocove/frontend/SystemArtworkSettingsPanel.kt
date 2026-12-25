@@ -10,15 +10,27 @@ import android.widget.*
 /** Top-screen artwork overrides in System Settings. */
 class SystemArtworkSettingsPanel(
     private val activity:MainActivity,
-    private val menu:EmulatorSettings.MenuWindow,
+    window:()->EmulatorSettings.MenuWindow,
     private val system:SystemSpec
 ) {
+    /** The window it shows in, made when first needed: its pictures can be read before there is one. */
+    private val menu by lazy(window)
     private var selectedKey="hero/image"
     private fun dp(value:Int)=(value*activity.resources.displayMetrics.density).toInt()
     private fun label(value:String,size:Float,color:Int=Color.WHITE)=TextView(activity).apply {
         text=value;textSize=size;setTextColor(color)
     }
     fun show(back: () -> Unit) = showControls(back)
+
+    /** Reads the three pictures ahead, so the page can open with them in place. */
+    fun prepare() {
+        val theme=OrbitThemes.current()
+        val screen=OrbitThemeArtwork.artworkScreen(activity,"top",theme)
+        OrbitThemeArtwork.requestHero(activity,theme,system,screen) {}
+        OrbitThemeArtwork.requestSystemLogo(activity,theme,system) {}
+        OrbitThemeArtwork.requestSystemImage(activity,theme,system,screen) {}
+        OrbitConsoleImages.request(activity,system)
+    }
 
     private fun showControls(back: () -> Unit, scrollY: Int = 0) {
         val theme = OrbitThemes.current()
@@ -185,6 +197,8 @@ class SystemArtworkSettingsPanel(
         // Shown only as a preview beside Ember's list, the list keeps the selection until A opens the page.
         val preview=menu.previewOnly
         val initial=controls.firstOrNull { it.first==selectedKey }?.second ?: controls.first().second
+        // At once, so the window first shows with its row selected; again once laid out, to restore the scroll.
+        if(!preview)initial.requestFocus()
         initial.post { if(!preview && menu.dialog.isShowing && menu.revision==expectedRevision) {
             initial.requestFocus();viewport.scrollTo(0,scrollY)
         } }

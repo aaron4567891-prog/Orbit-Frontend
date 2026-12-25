@@ -42,7 +42,9 @@ internal class HomeView(
     /** The selection has rested on a game for a moment (for fetching its achievements). */
     private val settled: (SystemSpec, Game) -> Unit,
     private val openGame: (SystemSpec, Game) -> Unit,
-    private val openSystem: (SystemSpec) -> Unit
+    private val openSystem: (SystemSpec) -> Unit,
+    /** Y on a system: its popup menu. */
+    private val systemOptions: (SystemSpec) -> Unit = {}
 ) : View(context) {
     /** One row of cards: a run of indexes in the shared index space (games first, then systems). */
     private class Row(val title: String, val start: Int, val size: Int, val games: Boolean) {
@@ -251,7 +253,7 @@ internal class HomeView(
         systemAt(cursor)?.let(openSystem)
     }
 
-    /** Left and Right move along a row, Up and Down between rows, and A opens; Y has nothing to do here. */
+    /** Left and Right move along a row, Up and Down between rows, A opens, and Y on a system shows its menu. */
     fun handle(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
         when (event.keyCode) {
@@ -259,7 +261,8 @@ internal class HomeView(
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) moveAlong(1)
             KeyEvent.KEYCODE_DPAD_UP -> if (down) moveRow(-1)
             KeyEvent.KEYCODE_DPAD_DOWN -> if (down) moveRow(1)
-            KeyEvent.KEYCODE_BUTTON_Y -> Unit
+            KeyEvent.KEYCODE_BUTTON_Y ->
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) systemAt(cursor)?.let(systemOptions)
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER ->
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) open()
             else -> return false
@@ -390,6 +393,7 @@ internal class HomeView(
         val hints = listOfNotNull(
             // A theme that opens on Home keeps it, so X has no view to change to.
             if (theme.systemsView == null) DeckStyle.Hint("X", "CHANGE VIEW") else if (count > 0) DeckStyle.Hint("X", "SEARCH") else null,
+            if (systemAt(cursor) != null) DeckStyle.Hint("Y", "OPTIONS") else null,
             if (count > 0) DeckStyle.Hint("A", "SELECT") else null
         )
         DeckStyle.drawFooter(canvas, w, h, paint, text, hints)

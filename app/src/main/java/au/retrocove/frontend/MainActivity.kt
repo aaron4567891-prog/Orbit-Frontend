@@ -3194,8 +3194,6 @@ open class MainActivity : Activity() {
     private class SettingsLink(val title: String, val description: String, val section: String? = null,
         /** When set, the row shows its value in a drop-down box and A opens the list over the row. */
         val dropdown: Dropdown? = null,
-        /** Shown at the foot of the page, after every section on it, rather than among a section's own rows. */
-        val atEnd: Boolean = false,
         /** A picture Ember's settings panel shows while the row is selected. */
         val media: (() -> View)? = null, val open: () -> Unit = {})
 
@@ -4260,7 +4258,7 @@ open class MainActivity : Activity() {
                         StartupChime.setEnabled(this, !chimeOn); redrawSection()
                     }
                     // Animations, with the page transition beside the others.
-                    links.filter { !it.atEnd }.forEach { link ->
+                    links.forEach { link ->
                         link.section?.let(::heading)
                         linkOption(link)
                     }
@@ -4293,7 +4291,7 @@ open class MainActivity : Activity() {
                         else Toast.makeText(this, "Pulse is not installed", Toast.LENGTH_SHORT).show()
                     }
                     heading("Animations")
-                    links.filter { !it.atEnd }.forEach { link -> linkOption(link) }
+                    links.forEach { link -> linkOption(link) }
                     linksShown = true
                     openingTransitionOption()
                     heading("Display")
@@ -4550,7 +4548,7 @@ open class MainActivity : Activity() {
                 }
 
             }
-            if (subpage == null && romFoldersOption == null) links.filter { !linksShown || it.atEnd }.forEach { link ->
+            if (subpage == null && romFoldersOption == null && !linksShown) links.forEach { link ->
                 link.section?.let { detail.addView(text(it, 21f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(12), 0, 0) }) }
                 linkOption(link)
             }
@@ -5502,7 +5500,8 @@ open class MainActivity : Activity() {
                 selected = { homeCursor = it },
                 settled = { spec, game -> lookUpAchievements(spec, game) { if (homeView === home) home.refreshInfo() } },
                 openGame = openGame,
-                openSystem = ::openBrowseSystem)
+                openSystem = ::openBrowseSystem,
+                systemOptions = { spec -> if (spec != retroAchievementsSystem) showSystemQuickMenu(spec) })
             homeView = home
             home
         }
@@ -5763,7 +5762,7 @@ open class MainActivity : Activity() {
                 })
             },
             QuickMenuOverlay.Action({ "Choose emulator" }) { overlay.openPage("Emulator", emulatorActions({ overlay }, gameSystem, game)) },
-            QuickMenuOverlay.Action({ "Artwork" }, closes = true) { showGameArtwork(gameSystem, game) },
+            gameArtworkAction(gameSystem, game),
             QuickMenuOverlay.Action({ if (GameShortcuts.isFavourite(gameSystem, game)) "Remove from favourites" else "Add to favourites" }) {
                 runCatching { GameShortcuts.setFavourite(this, gameSystem, game, !GameShortcuts.isFavourite(gameSystem, game)) }
                     .onSuccess { refreshShortcutTiles() }.onFailure(::showDataError)
@@ -5803,18 +5802,39 @@ open class MainActivity : Activity() {
     }
 
     /** The Y menu's artwork page: see, replace or remove each picture of [game]. */
-    private fun showGameArtwork(spec: SystemSpec, game: Game) {
-        if (startMenu?.isShowing == true) return
-        val menu = settingsMenuWindow(this, fullScreen = true, smoothSelection = true)
-        val page = { GameCustomArtworkPanel(this, menu, spec, game).showImages(menu.dialog::dismiss) }
-        if (OrbitPalette.glass) {
-            menu.sideRoom = dp(28)
-            menu.sidebar(listOf("Artwork"), 0, slideIn = false, leave = { menu.dialog.dismiss() }) { page() }
-        } else {
-            menu.tabs("Artwork", "${game.title} · ${spec.title}", listOf("Artwork"), 0) { page() }
-            page()
-        }
-        updateSystemsMusic()
+    private fun gameArtworkAction(spec: SystemSpec, game: Game): QuickMenuOverlay.Action {
+        val menu = lazy { settingsMenuWindow(this, fullScreen = true, smoothSelection = true) }
+        val panel = GameCustomArtworkPanel(this, { menu.value }, spec, game)
+        return artworkAction("${game.title} · ${spec.title}", menu, panel::prepare) { panel.showImages(menu.value.dialog::dismiss) }
+    }
+
+    /** The same for a system: its hero image, its picture and its logo. */
+    private fun systemArtworkAction(spec: SystemSpec): QuickMenuOverlay.Action {
+        val menu = lazy { settingsMenuWindow(this, fullScreen = true, smoothSelection = true) }
+        val panel = SystemArtworkSettingsPanel(this, { menu.value }, spec)
+        return artworkAction(spec.title, menu, panel::prepare) { panel.show(menu.value.dialog::dismiss) }
+    }
+
+    /**
+     * The Y menu's Artwork row. The page's pictures are read as the menu opens, so choosing the row shows the page at
+     * once with them in place. The menu stays in sight under the page until that has drawn.
+     */
+    private fun artworkAction(about: String, menu: Lazy<EmulatorSettings.MenuWindow>, prepare: () -> Unit, page: () -> Unit): QuickMenuOverlay.Action {
+        prepare()
+        return QuickMenuOverlay.Action({ "Artwork" }, opens = opens@{ shown ->
+            if (startMenu?.isShowing == true) { shown(); return@opens }
+            val window = menu.value
+            if (OrbitPalette.glass) {
+                window.sideRoom = dp(28)
+                window.sidebar(listOf("Artwork"), 0, slideIn = false, startInPage = true, leave = { window.dialog.dismiss() }) { page() }
+            } else {
+                window.tabs("Artwork", about, listOf("Artwork"), 0) { page() }
+                page()
+            }
+            updateSystemsMusic()
+            // The window's first frame reaches the screen a little after it is drawn.
+            this.window.decorView.postDelayed({ if (!isDestroyed) shown() }, 120L)
+        })
     }
 
     /** The Y menu's collections: choosing one adds the game to it or takes it out. */
@@ -5880,7 +5900,8 @@ open class MainActivity : Activity() {
             val (logo, place) = lifted
             menu = QuickMenuOverlay(this, theme, spec.title, logo, logo?.let { ember.logoFilter(spec, it) }, place, listOf(
                 QuickMenuOverlay.Action({ "Open ${spec.title}" }, closes = true) { openBrowseSystem(spec) },
-                QuickMenuOverlay.Action({ "Emulator" }) { menu.openPage("Emulator", emulatorActions({ menu }, spec, null)) }
+                QuickMenuOverlay.Action({ "Emulator" }) { menu.openPage("Emulator", emulatorActions({ menu }, spec, null)) },
+                systemArtworkAction(spec)
             )) {
                 systemQuickMenu = null
                 ember.liftedSystem = null
@@ -5908,9 +5929,26 @@ open class MainActivity : Activity() {
             menu.open()
             return
         }
+        // The console look's Home has no panel and no added games either.
+        val console = homeView?.takeIf { it.isShown }
+        if (console != null) {
+            val middle = android.graphics.RectF(content.width * 0.35f, content.height * 0.45f, content.width * 0.65f, content.height * 0.55f)
+            menu = QuickMenuOverlay(this, theme, spec.title, OrbitThemeArtwork.systemLogo(theme, spec), LogoHalo.systemFilter(spec.id), middle, listOf(
+                QuickMenuOverlay.Action({ "Open ${spec.title}" }, closes = true) { openBrowseSystem(spec) },
+                QuickMenuOverlay.Action({ "Emulator" }) { menu.openPage("Emulator", emulatorActions({ menu }, spec, null)) },
+                systemArtworkAction(spec)
+            )) {
+                systemQuickMenu = null
+                console.requestFocus()
+            }
+            systemQuickMenu = menu
+            menu.open()
+            return
+        }
         menu = QuickMenuOverlay(this, theme, spec.title, OrbitThemeArtwork.systemLogo(theme, spec), LogoHalo.systemFilter(spec.id), from, listOf(
             QuickMenuOverlay.Action({ "Open ${spec.title}" }, closes = true) { openSystem(systems.indexOf(spec)) },
             QuickMenuOverlay.Action({ "Emulator" }) { menu.openPage("Emulator", emulatorActions({ menu }, spec, null)) },
+            systemArtworkAction(spec),
             QuickMenuOverlay.Action({ "Panel settings" }) {
                 fun row(label: () -> String, change: () -> Unit) = QuickMenuOverlay.Action(label) {
                     runCatching(change).onSuccess {
@@ -6276,7 +6314,8 @@ open class MainActivity : Activity() {
                 })
             }
             "Appearance" -> section("Appearance") { reopen -> appearanceLinks(menu, reopen) }
-            "Artwork & media" -> section("Artwork & media") { reopen -> artworkLinks(menu, spec, game, reopen) }
+            // The artwork of a system or a game is changed from its Y menu.
+            "Artwork & media" -> section("Artwork & media")
             "Scraping" -> section("Scraping")
             "System" -> section("System")
             "RetroAchievements" -> section("RetroAchievements") { reopen ->
@@ -6290,10 +6329,7 @@ open class MainActivity : Activity() {
             "Performance" -> section("Performance", "Performance settings") { reopen -> animationLinks(menu, reopen) }
             // Ember's tabs: each shows the Orbit sections it holds on one page, with their links.
             "General" -> section("General", "General settings") { reopen ->
-                // A game's own artwork is changed from its Y menu.
-                appearanceLinks(menu, reopen) + artworkLinks(menu, spec, game, reopen).drop(if (game != null) 1 else 0).map {
-                    SettingsLink(it.title, it.description, it.section, it.dropdown, atEnd = true, media = it.media, open = it.open)
-                }
+                appearanceLinks(menu, reopen)
             }
             "Libraries" -> section("Libraries") { reopen ->
                 if (game == null) emptyList()
@@ -6310,18 +6346,6 @@ open class MainActivity : Activity() {
             "Controller", "PC Game Streaming" -> section(label)
             "Updates & Support" -> section(label, "Updates & support")
         }
-    }
-
-    private fun artworkLinks(menu: EmulatorSettings.MenuWindow, spec: SystemSpec, game: Game?, reopen: () -> Unit): List<SettingsLink> {
-        val customArtwork = game?.let { GameCustomArtworkPanel(this, menu, spec, it) }
-        return listOf(
-            if (customArtwork != null) SettingsLink("View or change artwork", "Choose artwork for ${game.title}.", game.title) {
-                customArtwork.showImages(reopen)
-            } else SettingsLink("System artwork", "Choose artwork for ${spec.title}.", spec.title) {
-                SystemArtworkSettingsPanel(this, menu, spec).show(reopen)
-            },
-            SettingsLink("Hide media", "Choose which media to hide.") { GameMediaSettingsPanel(this, menu).show(reopen) }
-        )
     }
 
     /** Animations for Systems and the game list. Views are chosen from the Y menu on the page they belong to. */
@@ -6488,7 +6512,7 @@ open class MainActivity : Activity() {
         if (startMenu?.isShowing == true) return
         val currentGame = if (library && system == spec) games.getOrNull(gameCursor) else null
         val menu = settingsMenuWindow(host, fullScreen = OrbitThemeArtwork.screen(host) == "top", smoothSelection = true)
-        val customArtwork = currentGame?.let { GameCustomArtworkPanel(this, menu, spec, it) }
+        val customArtwork = currentGame?.let { GameCustomArtworkPanel(this, { menu }, spec, it) }
         val sections = settingsSections(currentGame != null)
         var section = initialSection.coerceIn(sections.indices)
         fun showScraper(selected: Int = 0) {
@@ -6502,7 +6526,7 @@ open class MainActivity : Activity() {
                 val back = { showScraper(position) }
                 when (position) {
                     0 -> if (customArtwork != null) customArtwork.showImages(back)
-                        else SystemArtworkSettingsPanel(this, menu, spec).show(back)
+                        else SystemArtworkSettingsPanel(this, { menu }, spec).show(back)
                     1 -> showScraperMediaTypes(menu, back)
                     2 -> GameMediaSettingsPanel(this, menu).show(back)
                 }

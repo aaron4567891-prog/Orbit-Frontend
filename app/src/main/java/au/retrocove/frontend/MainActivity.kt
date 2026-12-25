@@ -799,21 +799,18 @@ open class MainActivity : Activity() {
         tabViews.remove(4)?.let { screenHost?.removeView(it) };tabFocus.remove(4)
         navigateTab(4)
     }
-    /** NeoAssets' catalog of packs, kept once read so its page opens at once. */
-    private var neoAssetsPacks: List<org.json.JSONObject>? = null
-    private val neoAssetsWaiting = mutableListOf<(Result<List<org.json.JSONObject>>) -> Unit>()
-    private fun loadNeoAssetsPacks(loaded: (Result<List<org.json.JSONObject>>) -> Unit) {
-        neoAssetsWaiting += loaded
-        if (neoAssetsWaiting.size > 1) return
-        kotlin.concurrent.thread(name = "neoassets-packs") {
-            val result = runCatching { ScraperClient(applicationContext, "NeoAssets").packs() }
-            runOnUiThread {
-                val waiting = neoAssetsWaiting.toList()
-                neoAssetsWaiting.clear()
-                result.onSuccess { if (it.isNotEmpty()) neoAssetsPacks = it }
-                if (!isDestroyed) waiting.forEach { it(result) }
-            }
+    /** The NeoAssets gallery last shown, kept so going into and out of it does not draw it afresh. */
+    private var neoAssetsGallery: NeoAssetsPackGallery? = null
+    private var neoAssetsLook: Any? = null
+    private fun neoAssetsGallery(packs: List<NeoAssetsStore.Pack>, exit: () -> Unit, download: (String) -> Unit): NeoAssetsPackGallery {
+        // Its colours are those of the theme it was made in.
+        val look = listOf(OrbitThemes.current(), OrbitPalette.glass, GlowStyle.ink(), resources.configuration.screenWidthDp)
+        neoAssetsGallery?.takeIf { it.packs === packs && neoAssetsLook == look }?.let {
+            it.exit = exit; it.download = download; it.closeDetails()
+            return it
         }
+        neoAssetsLook = look
+        return NeoAssetsPackGallery(this, packs, exit, download).also { neoAssetsGallery = it }
     }
     private fun scraperPanel():ScraperSettingsPanel = scraperSettingsPanel ?: ScraperSettingsPanel(
         this, ::selectedScrapingSystems, { spec -> pages[spec.id]?.games.orEmpty() }
@@ -1876,7 +1873,7 @@ open class MainActivity : Activity() {
         DualScreenCoordinator.detach(this)
         super.onStop()
     }
-    override fun onTrimMemory(level: Int) { super.onTrimMemory(level); gameLogos.trim(level) }
+    override fun onTrimMemory(level: Int) { super.onTrimMemory(level); gameLogos.trim(level); NeoAssetsStore.trim(level) }
     /** Tells Retro Cove when an app is installed or removed, so a recomp joins or leaves the library at once. */
     private val packageChanges = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { refreshRecomps() }
@@ -3259,6 +3256,8 @@ open class MainActivity : Activity() {
      */
     private fun renderSettingsPage(popup:EmulatorSettings.MenuWindow?=null,back:()->Unit={},bottomOnly:Boolean=false,
         onlySection: String? = null, windowTitle: String? = null, links: List<SettingsLink> = emptyList()) {
+        // Read as settings opens, the NeoAssets packs are there by the time their row is reached.
+        if (!warmingTabs) NeoAssetsStore.warm(this)
         val single = onlySection != null
         val scrapingPage=popup==null && activeTab==4
         val topTabs = !scrapingPage
@@ -3736,8 +3735,9 @@ open class MainActivity : Activity() {
                 var show = {}
                 show = {
                     val parent = returnToParent(packsRow, subpage)
-                    fun gallery(packs: List<org.json.JSONObject>) {
-                        val gallery = NeoAssetsPackGallery(this, packs, parent) { folder ->
+                    fun gallery(packs: List<NeoAssetsStore.Pack>) {
+                        NeoAssetsStore.saveAll(this)
+                        val gallery = neoAssetsGallery(packs, parent) { folder ->
                             // Ember's Start scraping row, first in the list, shows the download's progress beside it.
                             if (OrbitPalette.glass && subpage == null) showCategory(index, enter = true, restoreOption = 0)
                             else showCategory(index, enter = true, subpage = Subpage("Scraping", parent))
@@ -3745,7 +3745,7 @@ open class MainActivity : Activity() {
                         }
                         embedPage(gallery.view, gallery::back, gallery.initialFocus, gallery::handle, title)
                     }
-                    val ready = neoAssetsPacks
+                    val ready = NeoAssetsStore.packs
                     if (ready != null) gallery(ready)
                     else {
                         // It holds the selection: with nothing to select here, Android gave it to another row of the
@@ -3754,7 +3754,7 @@ open class MainActivity : Activity() {
                             isFocusable = true; isFocusableInTouchMode = true; defaultFocusHighlightEnabled = false
                         }
                         embedPage(loading, parent, loading, title = title)
-                        loadNeoAssetsPacks { result ->
+                        NeoAssetsStore.load(this) { result ->
                             val shown = row
                             if (loading.isAttachedToWindow) result.onSuccess { packs ->
                                 if (embeddedView != null && embeddedView === loading.parent) gallery(packs)

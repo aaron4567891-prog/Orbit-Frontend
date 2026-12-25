@@ -1,12 +1,9 @@
 package au.retrocove.frontend
 
 import android.app.Activity
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
-import android.util.LruCache
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -18,40 +15,18 @@ import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import org.json.JSONObject
-import java.util.concurrent.Executors
+import au.retrocove.frontend.NeoAssetsStore.Pack
 
-/** Browses catalog images in memory before the user chooses to download a pack. */
+/**
+ * Browses the packs' pictures before the user chooses to download one. [exit] and [download] can be set again, so the
+ * same gallery can be shown in another place, as when it goes from being previewed to being opened.
+ */
 internal class NeoAssetsPackGallery(
     private val activity: Activity,
-    catalog: List<JSONObject>,
-    private val exit: () -> Unit,
-    private val download: (String) -> Unit
+    val packs: List<Pack>,
+    var exit: () -> Unit,
+    var download: (String) -> Unit
 ) {
-    private companion object {
-        val worker = Executors.newFixedThreadPool(2)
-    }
-
-    private data class Pack(
-        val folder: String, val name: String, val author: String,
-        val description: String, val previews: List<String>
-    )
-
-    private val packs = catalog.mapNotNull { item ->
-        val folder = item.optString("folder")
-        if (!folder.matches(Regex("[a-zA-Z0-9_-]+"))) return@mapNotNull null
-        val previews = item.optJSONArray("backgrounds")?.let { backgrounds ->
-            List(backgrounds.length()) { backgrounds.optString(it) }
-        }.orEmpty()
-            .filter { it.startsWith("packs/$folder/backgrounds/") }.distinct()
-        Pack(folder, item.optString("name", folder), item.optString("author"), item.optString("description"), previews)
-    }
-    private val client = ScraperClient(activity.applicationContext, "NeoAssets")
-    private val cache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
-    }
-    private val pending = mutableMapOf<String, MutableMap<ImageView, (Boolean) -> Unit>>()
-    private val unavailable = mutableSetOf<String>()
     private var selectedPack = 0
     private var details: View? = null
 
@@ -73,7 +48,7 @@ internal class NeoAssetsPackGallery(
                 val pack = getItem(position)
                 card.name.text = pack.name
                 card.author.text = pack.author
-                preview(card.image, pack.previews.firstOrNull())
+                preview(card.image, pack, pack.previews.firstOrNull(), cover = true)
                 return card
             }
         }
@@ -148,7 +123,7 @@ internal class NeoAssetsPackGallery(
             val count = "${position + 1} / ${pack.previews.size}"
             counter.text = if (path == null) "No previews available" else count
             image.contentDescription = if (path == null) null else "${pack.name} artwork preview $count"
-            if (path != null) preview(image, path) { loaded ->
+            if (path != null) preview(image, pack, path, cover = false) { loaded ->
                 if (!loaded) counter.text = "Preview unavailable · $count"
             }
         }
@@ -167,6 +142,8 @@ internal class NeoAssetsPackGallery(
         actions.addView(downloadButton)
         panel.addView(actions)
         details = panel
+        // The others are read too, so going through them does not wait.
+        pack.previews.drop(1).forEach { NeoAssetsStore.picture(activity, pack, it, cover = false) {} }
         grid.visibility = View.GONE
         view.addView(panel, LinearLayout.LayoutParams(-1, -1))
         showPreview()
@@ -178,12 +155,18 @@ internal class NeoAssetsPackGallery(
         if (panel == null) {
             exit()
         } else {
-            view.removeView(panel)
-            details = null
-            grid.visibility = View.VISIBLE
+            closeDetails()
             grid.requestFocus()
-            grid.setSelection(selectedPack)
+            // Still selected, the grid stays where it was scrolled to.
+            if (grid.selectedItemPosition != selectedPack) grid.setSelection(selectedPack)
         }
+    }
+
+    /** Goes back to the packs from the one open, if any. */
+    fun closeDetails() {
+        details?.let(view::removeView) ?: return
+        details = null
+        grid.visibility = View.VISIBLE
     }
 
     fun handle(event: KeyEvent): Boolean {
@@ -200,36 +183,16 @@ internal class NeoAssetsPackGallery(
         return true
     }
 
-    private fun preview(target: ImageView, path: String?, finished: (Boolean) -> Unit = {}) {
+    private fun preview(target: ImageView, pack: Pack, path: String?, cover: Boolean, finished: (Boolean) -> Unit = {}) {
         target.tag = path
-        val cached = path?.let(cache::get)
-        target.setImageBitmap(cached)
-        if (path == null || path in unavailable || cached != null) {
-            finished(cached != null)
-            return
-        }
-        pending[path]?.let { waiting -> waiting[target] = finished; return }
-        pending[path] = mutableMapOf(target to finished)
-        worker.execute {
-            val bitmap = runCatching {
-                val bytes = client.packPreview(path)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1024) sample *= 2
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            }.getOrNull()
-            activity.runOnUiThread {
-                val waiting = pending.remove(path).orEmpty()
-                if (activity.isDestroyed) return@runOnUiThread
-                if (bitmap == null) unavailable.add(path) else cache.put(path, bitmap)
-                waiting.forEach { (image, callback) ->
-                    if (image.tag == path) {
-                        image.setImageBitmap(bitmap)
-                        callback(bitmap != null)
-                    }
-                }
-            }
+        val ready = path?.let { NeoAssetsStore.ready(pack, it, cover) }
+        // Until the full picture is read, its cover stands in for it.
+        target.setImageBitmap(ready ?: path?.takeIf { !cover }?.let { NeoAssetsStore.ready(pack, it, cover = true) })
+        if (path == null || ready != null) { finished(ready != null); return }
+        NeoAssetsStore.picture(activity, pack, path, cover) { bitmap ->
+            if (activity.isDestroyed || target.tag != path) return@picture
+            if (bitmap != null) target.setImageBitmap(bitmap)
+            finished(bitmap != null)
         }
     }
 }

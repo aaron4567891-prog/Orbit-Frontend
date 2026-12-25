@@ -1173,7 +1173,7 @@ open class MainActivity : Activity() {
      * The ones with no section have no settings in Orbit.
      */
     private val glowSettings = listOf(
-        "General" to "Appearance", "Libraries" to "Library", "Emulation" to "Emulators", "Performance" to "Performance", "Controller" to null,
+        "General" to "Appearance", "Libraries" to "Library", "Performance" to "Performance", "Controller" to null,
         "Integrations" to "Scraping", "PC Game Streaming" to null, "Updates & Support" to "System")
 
     /** A small panel with a title and a line of text; A or B closes it. */
@@ -6204,13 +6204,13 @@ open class MainActivity : Activity() {
     private val drawerSections = listOf("Library", "Emulators", "Appearance", "Artwork & media", "Scraping", "RetroAchievements", "System")
 
     /**
-     * Ember's settings tabs, named and ordered as Winhanced's, with Orbit's sections each one holds. Every Orbit
-     * section has a place, so nothing is lost: General holds the look and the artwork, Emulation the emulator for
-     * each system, Performance the animations and the display, Integrations the scraper and RetroAchievements.
+     * Ember's settings tabs, named and ordered as Winhanced's, with Orbit's sections each one holds. General
+     * holds the look and the artwork, Performance the animations and the display, Integrations the scraper and
+     * RetroAchievements. A system's emulator is chosen from its Y menu on Home.
      * Winhanced's PC-only settings have no place here.
      */
     private val glowDrawerTabs = listOf(
-        "General" to listOf("Appearance", "Artwork & media"), "Libraries" to listOf("Library"), "Emulation" to listOf("Emulators"),
+        "General" to listOf("Appearance", "Artwork & media"), "Libraries" to listOf("Library"),
         "Performance" to listOf("Performance"), "Controller" to emptyList(), "Integrations" to listOf("Scraping", "RetroAchievements"),
         "PC Game Streaming" to emptyList(), "Updates & Support" to listOf("System", "Device"))
     private val drawerTabs get() = if (OrbitPalette.glass) glowDrawerTabs.map { it.first } else drawerSections
@@ -6252,7 +6252,6 @@ open class MainActivity : Activity() {
             }
             // Every scanned system, as the old "Choose default emulators" list showed.
             "Emulators" -> EmulatorSettings.showIn(menu, populated, back = toDrawer)
-            "Emulation" -> EmulatorSettings.showIn(menu, populated, back = toDrawer, title = "Emulation settings")
             "Performance" -> section("Performance", "Performance settings") { reopen -> animationLinks(menu, reopen) }
             // Ember's tabs: each shows the Orbit sections it holds on one page, with their links.
             "General" -> section("General", "General settings") { reopen ->

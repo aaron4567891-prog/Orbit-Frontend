@@ -1323,16 +1323,6 @@ internal class GlowHomeView(
                     canvas.drawRect(x, y, x + side, y + side, paint)
                 }
             }
-            "Emulation" -> {
-                // A game cartridge: a body with its top corners cut, a label, and the contacts along the bottom.
-                clip.reset()
-                clip.moveTo(cx - r * 0.78f, cy + r * 0.9f); clip.lineTo(cx - r * 0.78f, cy - r * 0.7f)
-                clip.lineTo(cx - r * 0.55f, cy - r * 0.92f); clip.lineTo(cx + r * 0.55f, cy - r * 0.92f)
-                clip.lineTo(cx + r * 0.78f, cy - r * 0.7f); clip.lineTo(cx + r * 0.78f, cy + r * 0.9f); clip.close()
-                canvas.drawPath(clip, paint)
-                canvas.drawRect(cx - r * 0.46f, cy - r * 0.55f, cx + r * 0.46f, cy + r * 0.2f, paint)
-                for (i in -1..1) canvas.drawLine(cx + i * r * 0.3f, cy + r * 0.52f, cx + i * r * 0.3f, cy + r * 0.72f, paint)
-            }
             "Performance" -> {
                 // A dial: the top half of a ring with a needle.
                 canvas.drawArc(cx - r * 0.95f, cy - r * 0.6f, cx + r * 0.95f, cy + r * 1.3f, 180f, 180f, false, paint)

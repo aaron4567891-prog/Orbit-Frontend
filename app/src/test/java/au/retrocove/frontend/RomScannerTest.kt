@@ -109,4 +109,24 @@ class RomScannerTest {
         assertEquals("gba", RomScanner.matchFolder("gBa", catalogue)?.id)
         assertEquals("gbc", RomScanner.matchFolder("Game Boy Colour", catalogue)?.id)
     }
+
+    private fun rom(path: String) = RomRecord(path.substringAfterLast('/').substringBeforeLast('.'),
+        "content://docs/tree/primary%3AROMs/document/primary%3AROMs%2F" + path.replace("/", "%2F").replace(" ", "%20"), path.substringAfterLast('/'))
+
+    @Test fun playlistWhoseDiscsWereConvertedIsAbandoned() {
+        val playlist = rom("psx/wing.m3u/wing.m3u")
+        val records = listOf(playlist, rom("psx/wing.m3u/wing.pbp"))
+        val lines = listOf("wing (disc 1).chd", "", "wing (disc 2).chd")
+        assertEquals(setOf(playlist.uri), RomScanner.abandonedPlaylists(records, setOf("chd", "pbp")) { lines })
+    }
+
+    @Test fun playlistWithADiscOrDiscsOutOfSightIsKept() {
+        val records = listOf(rom("psx/wing.m3u"), rom("psx/wing (disc 1).chd"))
+        fun abandoned(vararg lines: String) = RomScanner.abandonedPlaylists(records, setOf("chd", "pbp")) { lines.toList() }
+        assertEquals(emptySet<String>(), abandoned("Wing (Disc 1).chd", "wing (disc 2).chd"))
+        assertEquals(emptySet<String>(), abandoned(".discs/wing (disc 3).chd"))
+        assertEquals(emptySet<String>(), abandoned("../other/wing (disc 3).chd"))
+        assertEquals(emptySet<String>(), abandoned("wing (disc 3).bin"))
+        assertEquals(emptySet<String>(), abandoned())
+    }
 }

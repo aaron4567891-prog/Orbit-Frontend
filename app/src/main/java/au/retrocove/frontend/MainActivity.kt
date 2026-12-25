@@ -1284,6 +1284,7 @@ open class MainActivity : Activity() {
         generation++; scanning = false; games = cached.games
         error = cached.errors.takeIf { it.isNotEmpty() }?.let { "${games.size} games · ${it.size} folder errors. Check ROM library settings." }
         render()
+        checkOpenList()
         // Without a page transition, the game list is already fully shown.
         if (crossfadeEnd == null) releaseVideosWithGameArt()
     }
@@ -1592,13 +1593,43 @@ open class MainActivity : Activity() {
             tabViews.remove(0)?.let { screenHost?.removeView(it) };tabFocus.remove(0)
         }
         if (spec == system) {
+            // The selection stays on its game, wherever the new list puts it.
+            val chosen = games.getOrNull(gameCursor)?.uri
             games = scannedPage.games
+            if (library && !allGames && chosen != null) {
+                val now = games.indexOfFirst { it.uri == chosen }
+                if (now < 0) deckPageOpen = false
+                gameCursor = if (now >= 0) now else gameCursor.coerceIn(0, (games.size - 1).coerceAtLeast(0))
+            }
             error = scannedPage.errors.takeIf { it.isNotEmpty() }
                 ?.let { "${games.size} games · ${it.size} folder errors. Check ROM folders & scanner." }
             tabViews.remove(6)?.let { screenHost?.removeView(it) };tabFocus.remove(6)
         }
         // While the logo waits for setup's scan, the library is drawn once, full, when the scan is done.
         if (ready && activeTab == 0 && (if (library) spec == system else countChanged)) render()
+    }
+    /** When each system's folders were last read again for its open list. */
+    private val listsChecked = mutableMapOf<String, Long>()
+    /**
+     * Reads the open list's folders again behind it, so games added, converted or deleted since Retro Cove started
+     * show. As the Home app it can run for days, and the whole library is only scanned as it starts.
+     */
+    private fun checkOpenList() {
+        if (!ready || showingCompanion || !library || allGames || activeTab != 0) return
+        val spec = system
+        // Moving quickly through the systems reads none of them until it stops on one.
+        window.decorView.postDelayed({
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (isDestroyed || !library || allGames || activeTab != 0 || system != spec || pages[spec.id] == null ||
+                scanning || libraryScanner().busy || listsChecked[spec.id]?.let { now - it < 30_000L } == true) return@postDelayed
+            listsChecked[spec.id] = now
+            libraryRefreshWorker.execute {
+                if (RecompGames.isRecomp(spec) || repository.folders(spec).isEmpty()) return@execute
+                runCatching { repository.scanReport(spec, { isDestroyed }) }
+                    .onSuccess { report -> runOnUiThread { if (!isDestroyed) publishScannedSystem(spec, report) } }
+                    .onFailure { android.util.Log.w("OrbitLibrary", "Could not read ${spec.title} again", it) }
+            }
+        }, 700L)
     }
     private fun libraryScanner(): RomLibraryScan =
         romLibraryScan ?: RomLibraryScan(this, repository, worker, ::publishScannedSystem)
@@ -1833,6 +1864,7 @@ open class MainActivity : Activity() {
         refreshLibraryDock()
         watchRecomps()
         refreshRecomps()
+        checkOpenList()
         if(ready && activeTab==1)appsPanel?.resume()
         if(ready && library && activeTab==0) {
             artworkPanel?.show(system,games.getOrNull(gameCursor),true)

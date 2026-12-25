@@ -67,7 +67,7 @@ data class Game(val title: String, val uri: Uri, val fileName: String = title,va
 }
 
 internal fun Context.readRomPlaylist(record: RomRecord): List<String> = try {
-    contentResolver.openInputStream(Uri.parse(record.uri))?.bufferedReader()?.use { it.readLines() }.orEmpty()
+    contentResolver.openInputStream(RomAccessManager.accessible(this, Uri.parse(record.uri)))?.bufferedReader()?.use { it.readLines() }.orEmpty()
 } catch (_: java.io.IOException) {
     emptyList()
 } catch (_: SecurityException) {
@@ -151,10 +151,12 @@ class LibraryRepository(private val context: Context) {
 }
 
 class DocumentRomSource(private val context: Context, private val tree: Uri) : RomSource {
+    /** Where the folder is read: through the one around it when only that may be opened. Games keep [tree]'s address. */
+    private val readable = RomAccessManager.accessible(context, tree)
     override val directoryCacheNamespace=tree.authority
     override fun directory(id:String):RomNode? {
         val uri=Docs.buildDocumentUriUsingTree(tree,id)
-        return context.contentResolver.query(uri,arrayOf(Docs.Document.COLUMN_DISPLAY_NAME,Docs.Document.COLUMN_MIME_TYPE),null,null,null)?.use {
+        return context.contentResolver.query(Docs.buildDocumentUriUsingTree(readable,id),arrayOf(Docs.Document.COLUMN_DISPLAY_NAME,Docs.Document.COLUMN_MIME_TYPE),null,null,null)?.use {
             if(it.moveToFirst() && it.getString(1)==Docs.Document.MIME_TYPE_DIR)RomNode(id,it.getString(0),true,uri.toString()) else null
         }
     }
@@ -163,7 +165,7 @@ class DocumentRomSource(private val context: Context, private val tree: Uri) : R
     override fun identity(node: RomNode) = "${tree.authority}:${node.id}"
     override fun children(id: String): List<RomNode> {
         val result = mutableListOf<RomNode>()
-        val children = Docs.buildChildDocumentsUriUsingTree(tree, id)
+        val children = Docs.buildChildDocumentsUriUsingTree(readable, id)
         val cursor = context.contentResolver.query(children, arrayOf(Docs.Document.COLUMN_DOCUMENT_ID, Docs.Document.COLUMN_DISPLAY_NAME, Docs.Document.COLUMN_MIME_TYPE), null, null, null) ?: error("Cannot read folder")
         cursor.use { c -> while (c.moveToNext()) {
             val child = c.getString(0); val name = c.getString(1) ?: continue

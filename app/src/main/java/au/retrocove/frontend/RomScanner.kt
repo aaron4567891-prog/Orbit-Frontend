@@ -63,6 +63,26 @@ object RomScanner {
             }
         }
     }
+    /**
+     * Playlists left behind when their discs were replaced, as by converting them to one PBP: every disc listed should
+     * be in the playlist's own folder or below, and none is. They cannot run, and would hide the game that replaced them.
+     * A playlist naming anything the scan does not look at, such as discs in a hidden folder, is left alone.
+     */
+    internal fun abandonedPlaylists(records: List<RomRecord>, extensions: Set<String>, readPlaylist: (RomRecord) -> List<String>): Set<String> {
+        val playlists = records.filter { it.fileName.substringAfterLast('.').equals("m3u", true) }
+        if (playlists.isEmpty()) return emptySet()
+        val present = records.mapTo(hashSetOf()) { documentPath(it).lowercase(java.util.Locale.ROOT) }
+        return playlists.filter { playlist ->
+            val folder = parent(playlist)
+            val inside = folder.lowercase(java.util.Locale.ROOT) + "/"
+            val lines = readPlaylist(playlist).map { it.trim().removePrefix("\uFEFF").trim() }.filter { it.isNotEmpty() && !it.startsWith('#') }
+            lines.isNotEmpty() && lines.all { line ->
+                val path = playlistDiscPath(folder, line)
+                path != null && path.startsWith(inside) && path.removePrefix(inside).split('/').none { it.startsWith('.') } &&
+                    path.substringAfterLast('.', "") in extensions && path !in present
+            }
+        }.mapTo(hashSetOf()) { it.uri }
+    }
     data class Discovery(val folders: Map<SystemSpec, List<String>>, val notes: List<String>)
     fun discover(source: RomSource, rootName: String, catalogue: List<SystemSpec>, cancelled: () -> Boolean = { false }, progress: (String) -> Unit = {}): Discovery {
         val matches = linkedMapOf<SystemSpec, MutableList<String>>()
@@ -128,7 +148,10 @@ object RomScanner {
                 }
             }
         }
-        val visible = hidePlaylistDiscs(games.values.toList(), readPlaylist)
+        val found = games.values.toList()
+        // With a folder unread, a playlist's discs may only seem to be missing.
+        val abandoned = if (errors.isEmpty()) abandonedPlaylists(found, extensions.mapTo(hashSetOf()) { it.lowercase() }, readPlaylist) else emptySet()
+        val visible = hidePlaylistDiscs(found.filter { it.uri !in abandoned }, readPlaylist)
         progress(visible.size)
         return RomScanResult(visible.sortedWith(compareBy<RomRecord> { it.title.lowercase() }.thenBy { it.uri }), errors)
     }

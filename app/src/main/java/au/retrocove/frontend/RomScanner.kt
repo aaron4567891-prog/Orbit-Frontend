@@ -17,6 +17,11 @@ data class RomScanResult(val games: List<RomRecord>, val errors: List<String>)
 
 object RomScanner {
     private val discExtensions = setOf("cue", "bin", "img", "iso", "chd", "pbp", "cso", "gdi", "ccd", "mds", "mdf", "nrg")
+    /**
+     * Folders of files taken out of a Switch game: mods' contents and shader dumps. They never hold games, and can hold
+     * so many files that listing them takes most of a scan.
+     */
+    private val extractedFolders = setOf("romfs", "exefs", "nvn_shdump")
     private val discTag = Regex("[\\[(]\\s*(?:disc|disk|cd)\\s*[-_. ]*\\s*(?:[0-9]+|[ivx]+)(?:\\s+of\\s+[0-9]+)?\\s*[\\])]", RegexOption.IGNORE_CASE)
     private val discSuffix = Regex("[\\s._-]+(?:disc|disk|cd)[\\s._-]*(?:[0-9]+|[ivx]+)$", RegexOption.IGNORE_CASE)
     internal fun hasDiscMarker(name: String): Boolean = discTag.containsMatchIn(name) || discSuffix.containsMatchIn(name)
@@ -140,6 +145,7 @@ object RomScanner {
                 for (node in nodes) {
                     if (cancelled()) throw CancellationException("Scan cancelled")
                     if (node.name.startsWith('.')) continue
+                    if (node.directory && node.name.lowercase() in extractedFolders) continue
                     if (node.directory) { directories[node.id]=node;pending.add(node.id) }
                     else if (node.name.substringAfterLast('.', "").lowercase() in supported) {
                         games.putIfAbsent(source.identity(node), RomRecord(node.name.substringBeforeLast('.'), node.uri, node.name))
